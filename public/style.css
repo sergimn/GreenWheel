@@ -259,8 +259,12 @@ button.primary {
   flex-wrap: wrap;
   gap: 8px;
 }
+.top-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
 .version {
-  align-self: center;
   color: var(--muted);
   font-family: ui-monospace, monospace;
   font-size: 0.8rem;

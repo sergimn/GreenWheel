@@ -15,7 +15,10 @@
   </head>
   <body>
     <header class="topbar">
-      <span class="brand"><img src="logo.svg" alt="" width="28" height="28" /><strong>Green Wheel</strong></span>
+      <div class="top-left">
+        <span class="brand"><img src="logo.svg" alt="" width="28" height="28" /><strong>Green Wheel</strong></span>
+        <span id="app-version" class="version"></span>
+      </div>
       <div class="top-actions">
         <select id="lang-select" class="lang-select" aria-label="Idioma">
           <option value="ca">Català</option>
@@ -25,7 +28,6 @@
         <button id="token-btn" class="ghost hidden">Sessió</button>
         <button id="history-btn" class="ghost hidden">Historial</button>
         <button id="logout-btn" class="ghost hidden">Sortir</button>
-        <span id="app-version" class="version"></span>
       </div>
     </header>
 
