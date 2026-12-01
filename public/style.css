@@ -257,12 +257,8 @@ button.primary {
 .top-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-}
-.top-left {
-  display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
 }
 .version {
   color: var(--muted);
