@@ -47,7 +47,9 @@ body {
     sans-serif;
   background: var(--bg);
   color: var(--fg);
-  min-height: 100vh;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
 }
 
 .hidden {
@@ -183,7 +185,8 @@ button.primary {
 .layout {
   display: grid;
   grid-template-columns: 1fr 360px;
-  height: calc(100vh - 53px);
+  flex: 1;
+  min-height: 0;
 }
 
 .map {
@@ -414,7 +417,7 @@ button.full {
   .layout {
     grid-template-columns: 1fr;
     grid-template-rows: 50vh auto;
-    height: auto;
+    flex: none;
   }
   .sidebar {
     border-left: 0;
