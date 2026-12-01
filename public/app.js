@@ -253,7 +253,7 @@ function showLogin() {
   $('#login-view').classList.remove('hidden');
   $('#logout-btn').classList.add('hidden');
   $('#history-btn').classList.add('hidden');
-  $('#token-btn').classList.add('hidden');
+  $('#token-btn').classList.remove('hidden');
 }
 
 function showBooking() {
