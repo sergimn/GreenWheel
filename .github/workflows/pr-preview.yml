@@ -1,0 +1,41 @@
+name: PR preview comment
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  comment:
+    name: Replace the preview link comment
+    runs-on: ubuntu-slim
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      # Comments from earlier pushes are removed, so only the link to the newest commit stays.
+      - name: Delete the previous preview comment
+        run: |
+          gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- pr-preview -->"))) | .id' \
+            | while read -r id; do
+                gh api -X DELETE "repos/$REPO/issues/comments/$id"
+              done
+      # raw.githack serves the files of one commit, so the link keeps working after later pushes.
+      - name: Post the preview link
+        run: |
+          url="https://raw.githack.com/$REPO/$HEAD_SHA/public/index.html"
+          body=$(printf '%s\n\n%s\n\n%s' \
+            '<!-- pr-preview -->' \
+            "**Preview of commit \`${HEAD_SHA:0:7}\`:** $url" \
+            'The preview is replaced with a new comment on every new commit.')
+          gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" -f body="$body"
