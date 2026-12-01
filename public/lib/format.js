@@ -24,6 +24,30 @@ export function resolveLocale(supported, ...candidates) {
   return candidates.find((c) => supported.includes(c)) ?? supported[0];
 }
 
+// Boxes are left,top,right,bottom in lng,lat. The city box is searched first, then the metro area.
+export const CITY_BOX = '2.05,41.48,2.23,41.31';
+export const METRO_BOX = '1.7,41.8,2.5,41.1';
+
+// bounded: only results inside the box. Otherwise results inside the box are listed first.
+export function nominatimSearchUrl(q, viewbox = METRO_BOX, bounded = false) {
+  const params = new URLSearchParams({ format: 'json', limit: '5', viewbox, bounded: bounded ? '1' : '0', q });
+  return `https://nominatim.openstreetmap.org/search?${params}`;
+}
+
+// Joins result lists in order, keeping the first copy of each OSM object. place_id is not stable
+// across queries, so the same object can come back with a different place_id.
+export function mergeSearchHits(...lists) {
+  const seen = new Set();
+  const merged = [];
+  for (const hit of lists.flat()) {
+    const key = `${hit.osm_type}/${hit.osm_id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(hit);
+  }
+  return merged;
+}
+
 export function shortAddress(a) {
   if (!a) return '—';
   return a.length > 45 ? `${a.slice(0, 42)}…` : a;

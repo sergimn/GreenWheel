@@ -6,7 +6,11 @@ import {
   formatDate,
   formatDistance,
   formatPrice,
+  CITY_BOX,
   hasPlannedRoute,
+  METRO_BOX,
+  mergeSearchHits,
+  nominatimSearchUrl,
   parseLineString,
   resolveLocale,
   shortAddress,
@@ -313,19 +317,22 @@ async function reverseGeocode(lat, lng) {
   }
 }
 
+// City results first, then the rest of the metro area, without repeats.
 async function searchAddress(q) {
-  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(q)}`);
-  return r.json();
+  const [city, metro] = await Promise.all([
+    fetch(nominatimSearchUrl(q, CITY_BOX, true)).then((r) => r.json()),
+    fetch(nominatimSearchUrl(q, METRO_BOX, false)).then((r) => r.json()),
+  ]);
+  return mergeSearchHits(city, metro);
 }
 
 // ---------- address search ----------
 
-async function onAddressSubmit(e) {
-  e.preventDefault();
+// Searches the text in one field, so each field has its own lookup.
+async function searchField(kind) {
   const results = $('#search-results');
   results.innerHTML = '';
-  const kind = state.pickMode || 'origin';
-  const q = new FormData(e.target).get(kind) || '';
+  const q = $(`[name="${kind}"]`).value;
   if (!q.trim()) return;
   try {
     const hits = await searchAddress(q);
@@ -825,7 +832,16 @@ function init() {
   $('#token-hide-btn').addEventListener('click', hideRevealedToken);
   $('#token-import-btn').addEventListener('click', importToken);
 
-  $('#address-form').addEventListener('submit', onAddressSubmit);
+  // The form has no submit button: Enter and the Cerca buttons each search one field.
+  $('#address-form').addEventListener('submit', (e) => e.preventDefault());
+  for (const kind of ['origin', 'destination']) {
+    $(`[name="${kind}"]`).addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      searchField(kind);
+    });
+    $(`[data-search="${kind}"]`).addEventListener('click', () => searchField(kind));
+  }
   document.querySelectorAll('[data-pick]').forEach((btn) =>
     btn.addEventListener('click', () => {
       state.pickMode = btn.dataset.pick;

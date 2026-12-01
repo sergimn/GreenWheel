@@ -1,11 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CITY_BOX,
+  METRO_BOX,
+  mergeSearchHits,
   escapeHtml,
   exportableSession,
   formatDistance,
   formatPrice,
   hasPlannedRoute,
+  nominatimSearchUrl,
   parseLineString,
   resolveLocale,
   shortAddress,
@@ -79,4 +83,42 @@ test('exportableSession: keeps only the sign-in fields', () => {
     user: { email: 'x@example.com' },
   });
   assert.deepEqual(exported, { access_token: 'a', refresh_token: 'r', token_type: 'bearer', userId: 1 });
+});
+
+test('nominatimSearchUrl: encodes the query and prefers the Barcelona viewbox', () => {
+  const url = new URL(nominatimSearchUrl('sant pau'));
+  assert.equal(url.origin + url.pathname, 'https://nominatim.openstreetmap.org/search');
+  assert.equal(url.searchParams.get('q'), 'sant pau');
+  assert.equal(url.searchParams.get('format'), 'json');
+  assert.equal(url.searchParams.get('viewbox'), '1.7,41.8,2.5,41.1');
+  assert.equal(url.searchParams.get('bounded'), '0');
+});
+
+test('nominatimSearchUrl: the city search only returns results inside the city box', () => {
+  const url = new URL(nominatimSearchUrl('sant pau', CITY_BOX, true));
+  assert.equal(url.searchParams.get('viewbox'), CITY_BOX);
+  assert.equal(url.searchParams.get('bounded'), '1');
+});
+
+test('mergeSearchHits: keeps the order and drops the same OSM object with another place_id', () => {
+  const merged = mergeSearchHits(
+    [
+      { place_id: 1, osm_type: 'node', osm_id: 10 },
+      { place_id: 2, osm_type: 'way', osm_id: 20 },
+    ],
+    [
+      { place_id: 9, osm_type: 'way', osm_id: 20 },
+      { place_id: 3, osm_type: 'relation', osm_id: 30 },
+    ],
+  );
+  assert.deepEqual(
+    merged.map((h) => h.place_id),
+    [1, 2, 3],
+  );
+});
+
+test('METRO_BOX: contains the city box', () => {
+  const [cl, ct, cr, cb] = CITY_BOX.split(',').map(Number);
+  const [ml, mt, mr, mb] = METRO_BOX.split(',').map(Number);
+  assert.ok(ml <= cl && mt >= ct && mr >= cr && mb <= cb);
 });
