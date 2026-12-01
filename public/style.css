@@ -259,6 +259,12 @@ button.primary {
   flex-wrap: wrap;
   gap: 8px;
 }
+.version {
+  align-self: center;
+  color: var(--muted);
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+}
 .lang-select {
   width: auto;
   padding: 10px 14px;
