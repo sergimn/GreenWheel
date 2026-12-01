@@ -795,6 +795,9 @@ function init() {
   const supported = [...langSelect.options].map((o) => o.value);
   // Saved choice, then config.js, then Catalan.
   setLocale(resolveLocale(supported, readLocale(), CFG.locale, 'ca'));
+  const version = window.GW_VERSION || 'dev';
+  $('#app-version').textContent = version.slice(0, 7);
+  $('#app-version').title = `Versió ${version}`;
   langSelect.addEventListener('change', () => {
     saveLocale(langSelect.value);
     setLocale(langSelect.value);

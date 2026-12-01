@@ -257,7 +257,13 @@ button.primary {
 .top-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+}
+.version {
+  color: var(--muted);
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
 }
 .lang-select {
   width: auto;
