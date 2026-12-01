@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ca">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Green Wheel · Taxi</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="icon" href="logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <span class="brand"><img src="logo.svg" alt="" width="28" height="28" /><strong>Green Wheel</strong></span>
+      <div class="top-actions">
+        <select id="lang-select" class="lang-select" aria-label="Idioma">
+          <option value="ca">Català</option>
+          <option value="es">Español</option>
+          <option value="en">English</option>
+        </select>
+        <button id="token-btn" class="ghost hidden">Sessió</button>
+        <button id="history-btn" class="ghost hidden">Historial</button>
+        <button id="logout-btn" class="ghost hidden">Sortir</button>
+      </div>
+    </header>
+
+    <!-- Login -->
+    <section id="login-view" class="panel hidden">
+      <h1>Entra</h1>
+      <div class="tabs">
+        <button data-tab="sms" class="tab active">Codi SMS</button>
+        <button data-tab="password" class="tab">Email i contrasenya</button>
+      </div>
+
+      <form id="login-sms" class="form">
+        <div class="phone-row">
+          <label class="country"
+            >País
+            <select name="prefix" required>
+              <option value="34" selected>🇪🇸 +34</option>
+              <option value="351">🇵🇹 +351</option>
+              <option value="376">🇦🇩 +376</option>
+              <option value="33">🇫🇷 +33</option>
+            </select>
+          </label>
+          <label class="grow"
+            >Telèfon
+            <input
+              name="phone"
+              type="tel"
+              inputmode="tel"
+              autocomplete="tel-national"
+              placeholder="600123456"
+              required
+            />
+          </label>
+        </div>
+        <button type="submit">Envia codi</button>
+        <label class="hidden" id="code-row"
+          >Codi rebut
+          <input name="code" inputmode="numeric" autocomplete="one-time-code" />
+        </label>
+        <button type="button" id="verify-sms-btn" class="hidden">Entra</button>
+      </form>
+
+      <form id="login-password" class="form hidden">
+        <label
+          >Email
+          <input name="email" type="email" required />
+        </label>
+        <label
+          >Contrasenya
+          <input name="password" type="password" required />
+        </label>
+        <button type="submit">Entra</button>
+      </form>
+
+      <button type="button" id="login-import-btn" class="ghost full">Importa una sessió</button>
+      <p id="login-error" class="error hidden"></p>
+    </section>
+
+    <!-- Booking -->
+    <main id="booking-view" class="layout hidden">
+      <div id="map" class="map"></div>
+
+      <aside class="sidebar">
+        <p class="hint" id="map-hint">Tria origen i destinació: escriu una adreça o fes clic al mapa.</p>
+
+        <form id="address-form" class="form">
+          <label
+            >Origen
+            <div class="row">
+              <input name="origin" placeholder="Carrer, número, ciutat" autocomplete="off" />
+              <button type="button" class="ghost" data-pick="origin">Mapa</button>
+            </div>
+          </label>
+          <label
+            >Destinació
+            <div class="row">
+              <input name="destination" placeholder="Carrer, número, ciutat" autocomplete="off" />
+              <button type="button" class="ghost" data-pick="destination">Mapa</button>
+            </div>
+          </label>
+          <button type="submit">Cerca adreces</button>
+        </form>
+        <div id="search-results" class="results"></div>
+
+        <label class="form"
+          >Quan
+          <select id="when">
+            <option value="now">Ara mateix</option>
+          </select>
+        </label>
+
+        <button id="estimate-btn" class="primary" disabled>Veure preus</button>
+        <div id="services" class="services"></div>
+
+        <button id="book-btn" class="primary hidden" disabled>Reserva</button>
+        <p id="booking-status" class="status"></p>
+        <button id="cancel-btn" class="ghost hidden">Cancel·la la reserva</button>
+        <p id="booking-error" class="error hidden"></p>
+      </aside>
+    </main>
+
+    <!-- History -->
+    <main id="history-view" class="history hidden">
+      <div class="history-head">
+        <button id="history-back-btn" class="ghost" type="button">← Tornar</button>
+        <h2>Historial de reserves</h2>
+      </div>
+      <div class="history-grid">
+        <div id="history-list" class="history-list"></div>
+        <div id="history-detail" class="history-detail">Tria una reserva per veure'n els detalls.</div>
+      </div>
+    </main>
+
+    <!-- Token -->
+    <main id="token-view" class="token hidden">
+      <div class="history-head">
+        <button id="token-back-btn" class="ghost" type="button">← Tornar</button>
+        <h2>Sessió</h2>
+      </div>
+
+      <div class="warning" role="alert">
+        <strong>Atenció:</strong> aquest token és com una contrasenya. Qui el tingui pot entrar al teu compte, veure les
+        teves reserves i cancel·lar-les. No el comparteixis, no l'enviïs per correu ni per xat, i no el guardis en un
+        ordinador compartit.
+      </div>
+
+      <section id="token-export" class="token-section">
+        <h3>Exporta</h3>
+        <button id="token-reveal-btn" class="ghost" type="button">Mostra el token</button>
+        <div id="token-export-box" class="hidden">
+          <textarea id="token-output" readonly rows="7" spellcheck="false" autocomplete="off"></textarea>
+          <div class="row">
+            <button id="token-copy-btn" type="button">Copia</button>
+            <button id="token-hide-btn" class="ghost" type="button">Amaga</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="token-section">
+        <h3>Importa</h3>
+        <p class="hint">Enganxa una sessió exportada. Substituirà la sessió actual d'aquest navegador.</p>
+        <textarea
+          id="token-input"
+          rows="5"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder='{"access_token": "…", "token_type": "bearer", "userId": 123}'
+        ></textarea>
+        <button id="token-import-btn" type="button">Importa i entra</button>
+      </section>
+
+      <p id="token-status" class="status"></p>
+      <p id="token-error" class="error hidden"></p>
+    </main>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="config.js"></script>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

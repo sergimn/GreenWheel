@@ -1,0 +1,24 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests", ":pinDevDependencies"],
+  "minimumReleaseAge": "30 days",
+  "internalChecksFilter": "strict",
+  "prConcurrentLimit": 10,
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 6am on the first day of the month"]
+  },
+  "packageRules": [
+    {
+      "description": "Keep Node.js in step: .node-version, package.json engines and CI. If the new Node.js ships another npm, CI fails until packageManager names it: set it in the same PR.",
+      "matchPackageNames": ["node"],
+      "groupName": "Node.js"
+    },
+    {
+      "description": "packageManager names the npm that the pinned Node.js ships, which is the npm CI runs. It changes with Node.js, never on its own.",
+      "matchDepTypes": ["packageManager"],
+      "matchPackageNames": ["npm"],
+      "enabled": false
+    }
+  ]
+}

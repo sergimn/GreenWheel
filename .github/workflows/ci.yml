@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint, format check and unit tests
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      # Nothing installs npm from packageManager: CI runs the npm that comes with Node.js. Keep the
+      # field equal to it, so Renovate writes lock files with that npm too.
+      - name: Check that packageManager names the npm that comes with Node.js
+        run: |
+          declared=$(node -p 'require("./package.json").packageManager')
+          shipped="npm@$(npm --version)"
+          if [ "$declared" != "$shipped" ]; then
+            problem="packageManager is $declared, but Node.js $(node --version) comes with $shipped."
+            echo "::error file=package.json::$problem Set \"packageManager\": \"$shipped\" in package.json."
+            exit 1
+          fi
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test

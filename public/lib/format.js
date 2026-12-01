@@ -1,0 +1,55 @@
+// Pure helpers used by the UI. No DOM access here, so they can be unit tested.
+
+// Same rule as the official app's DistanceFormatter: values >= 1 are km, otherwise metres.
+export function formatDistance(raw, locale = 'ca') {
+  const n = +raw;
+  if (n >= 1) return `${n.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km`;
+  return `${+String(raw).split('.')[1]} m`;
+}
+
+export function formatPrice(s) {
+  if (s.closedPrice) return `${s.price} €`;
+  const [a, b] = s.priceStimate || [];
+  return `${a} – ${b} €`;
+}
+
+export function formatDate(iso, locale = 'ca') {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' });
+}
+
+// First candidate the app supports, otherwise the first supported locale.
+export function resolveLocale(supported, ...candidates) {
+  return candidates.find((c) => supported.includes(c)) ?? supported[0];
+}
+
+export function shortAddress(a) {
+  if (!a) return '—';
+  return a.length > 45 ? `${a.slice(0, 42)}…` : a;
+}
+
+// The API says "Destino no facilitado" when the passenger gave no destination.
+export function hasPlannedRoute(b) {
+  return String(b.destiAddress || '').trim() !== 'Destino no facilitado';
+}
+
+// Parses a LINESTRING(lng lat, ...) into Leaflet [lat, lng] pairs.
+export function parseLineString(wkt) {
+  const nums = [...String(wkt || '').matchAll(/-?\d+(?:\.\d+)?/g)].map((m) => +m[0]);
+  const pts = [];
+  for (let i = 0; i + 1 < nums.length; i += 2) pts.push([nums[i + 1], nums[i]]);
+  return pts;
+}
+
+export function escapeHtml(s) {
+  return String(s).replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+}
+
+// Only the fields needed to sign in again. No personal data.
+export function exportableSession(s) {
+  return { access_token: s.access_token, refresh_token: s.refresh_token, token_type: s.token_type, userId: s.userId };
+}
