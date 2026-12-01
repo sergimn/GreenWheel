@@ -6,6 +6,7 @@ import {
   formatDistance,
   formatPrice,
   hasPlannedRoute,
+  nominatimSearchUrl,
   parseLineString,
   resolveLocale,
   shortAddress,
@@ -79,4 +80,13 @@ test('exportableSession: keeps only the sign-in fields', () => {
     user: { email: 'x@example.com' },
   });
   assert.deepEqual(exported, { access_token: 'a', refresh_token: 'r', token_type: 'bearer', userId: 1 });
+});
+
+test('nominatimSearchUrl: encodes the query and prefers the Barcelona viewbox', () => {
+  const url = new URL(nominatimSearchUrl('sant pau'));
+  assert.equal(url.origin + url.pathname, 'https://nominatim.openstreetmap.org/search');
+  assert.equal(url.searchParams.get('q'), 'sant pau');
+  assert.equal(url.searchParams.get('format'), 'json');
+  assert.equal(url.searchParams.get('viewbox'), '2.0,41.6,2.4,41.2');
+  assert.equal(url.searchParams.get('bounded'), '0');
 });

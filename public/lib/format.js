@@ -24,6 +24,18 @@ export function resolveLocale(supported, ...candidates) {
   return candidates.find((c) => supported.includes(c)) ?? supported[0];
 }
 
+// Nominatim search, biased to Barcelona: results inside the box are listed first, others still show.
+export function nominatimSearchUrl(q) {
+  const params = new URLSearchParams({
+    format: 'json',
+    limit: '5',
+    viewbox: '2.0,41.6,2.4,41.2',
+    bounded: '0',
+    q,
+  });
+  return `https://nominatim.openstreetmap.org/search?${params}`;
+}
+
 export function shortAddress(a) {
   if (!a) return '—';
   return a.length > 45 ? `${a.slice(0, 42)}…` : a;
