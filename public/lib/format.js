@@ -24,16 +24,26 @@ export function resolveLocale(supported, ...candidates) {
   return candidates.find((c) => supported.includes(c)) ?? supported[0];
 }
 
-// Nominatim search, biased to the Barcelona area: results inside the box are listed first, others still show.
-export function nominatimSearchUrl(q) {
-  const params = new URLSearchParams({
-    format: 'json',
-    limit: '5',
-    viewbox: '1.7,41.8,2.5,41.1',
-    bounded: '0',
-    q,
-  });
+// Boxes are left,top,right,bottom in lng,lat. The city box is searched first, then the metro area.
+export const CITY_BOX = '2.05,41.48,2.23,41.31';
+export const METRO_BOX = '1.7,41.8,2.5,41.1';
+
+// bounded: only results inside the box. Otherwise results inside the box are listed first.
+export function nominatimSearchUrl(q, viewbox = METRO_BOX, bounded = false) {
+  const params = new URLSearchParams({ format: 'json', limit: '5', viewbox, bounded: bounded ? '1' : '0', q });
   return `https://nominatim.openstreetmap.org/search?${params}`;
+}
+
+// Joins result lists in order, keeping the first copy of each place.
+export function mergeSearchHits(...lists) {
+  const seen = new Set();
+  const merged = [];
+  for (const hit of lists.flat()) {
+    if (seen.has(hit.place_id)) continue;
+    seen.add(hit.place_id);
+    merged.push(hit);
+  }
+  return merged;
 }
 
 export function shortAddress(a) {

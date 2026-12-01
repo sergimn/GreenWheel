@@ -6,7 +6,10 @@ import {
   formatDate,
   formatDistance,
   formatPrice,
+  CITY_BOX,
   hasPlannedRoute,
+  METRO_BOX,
+  mergeSearchHits,
   nominatimSearchUrl,
   parseLineString,
   resolveLocale,
@@ -314,9 +317,13 @@ async function reverseGeocode(lat, lng) {
   }
 }
 
+// City results first, then the rest of the metro area, without repeats.
 async function searchAddress(q) {
-  const r = await fetch(nominatimSearchUrl(q));
-  return r.json();
+  const [city, metro] = await Promise.all([
+    fetch(nominatimSearchUrl(q, CITY_BOX, true)).then((r) => r.json()),
+    fetch(nominatimSearchUrl(q, METRO_BOX, false)).then((r) => r.json()),
+  ]);
+  return mergeSearchHits(city, metro);
 }
 
 // ---------- address search ----------
