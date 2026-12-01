@@ -24,12 +24,12 @@ export function resolveLocale(supported, ...candidates) {
   return candidates.find((c) => supported.includes(c)) ?? supported[0];
 }
 
-// Nominatim search, biased to Barcelona: results inside the box are listed first, others still show.
+// Nominatim search, biased to the Barcelona area: results inside the box are listed first, others still show.
 export function nominatimSearchUrl(q) {
   const params = new URLSearchParams({
     format: 'json',
     limit: '5',
-    viewbox: '2.0,41.6,2.4,41.2',
+    viewbox: '1.7,41.8,2.5,41.1',
     bounded: '0',
     q,
   });

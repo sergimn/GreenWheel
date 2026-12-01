@@ -87,6 +87,6 @@ test('nominatimSearchUrl: encodes the query and prefers the Barcelona viewbox', 
   assert.equal(url.origin + url.pathname, 'https://nominatim.openstreetmap.org/search');
   assert.equal(url.searchParams.get('q'), 'sant pau');
   assert.equal(url.searchParams.get('format'), 'json');
-  assert.equal(url.searchParams.get('viewbox'), '2.0,41.6,2.4,41.2');
+  assert.equal(url.searchParams.get('viewbox'), '1.7,41.8,2.5,41.1');
   assert.equal(url.searchParams.get('bounded'), '0');
 });
