@@ -34,13 +34,15 @@ export function nominatimSearchUrl(q, viewbox = METRO_BOX, bounded = false) {
   return `https://nominatim.openstreetmap.org/search?${params}`;
 }
 
-// Joins result lists in order, keeping the first copy of each place.
+// Joins result lists in order, keeping the first copy of each OSM object. place_id is not stable
+// across queries, so the same object can come back with a different place_id.
 export function mergeSearchHits(...lists) {
   const seen = new Set();
   const merged = [];
   for (const hit of lists.flat()) {
-    if (seen.has(hit.place_id)) continue;
-    seen.add(hit.place_id);
+    const key = `${hit.osm_type}/${hit.osm_id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     merged.push(hit);
   }
   return merged;

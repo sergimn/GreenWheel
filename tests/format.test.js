@@ -100,8 +100,17 @@ test('nominatimSearchUrl: the city search only returns results inside the city b
   assert.equal(url.searchParams.get('bounded'), '1');
 });
 
-test('mergeSearchHits: keeps the order and drops places already listed', () => {
-  const merged = mergeSearchHits([{ place_id: 1 }, { place_id: 2 }], [{ place_id: 2 }, { place_id: 3 }]);
+test('mergeSearchHits: keeps the order and drops the same OSM object with another place_id', () => {
+  const merged = mergeSearchHits(
+    [
+      { place_id: 1, osm_type: 'node', osm_id: 10 },
+      { place_id: 2, osm_type: 'way', osm_id: 20 },
+    ],
+    [
+      { place_id: 9, osm_type: 'way', osm_id: 20 },
+      { place_id: 3, osm_type: 'relation', osm_id: 30 },
+    ],
+  );
   assert.deepEqual(
     merged.map((h) => h.place_id),
     [1, 2, 3],
