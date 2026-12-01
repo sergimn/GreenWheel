@@ -11,6 +11,7 @@ import {
   resolveLocale,
   shortAddress,
 } from './lib/format.js';
+import { needsRefresh } from './lib/token.js';
 
 const CFG = window.GW_CONFIG || {};
 const API = (CFG.apiUrl || 'https://booking.taxiecologic.com/api').replace(/\/$/, '');
@@ -131,7 +132,11 @@ async function requestToken(fields) {
     body: form.toString(),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error_description || data.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    throw Object.assign(new Error(data.error_description || data.error || `HTTP ${res.status}`), {
+      status: res.status,
+    });
+  }
   return data;
 }
 
@@ -139,6 +144,28 @@ async function refreshTokens() {
   const tokens = await requestToken({ grant_type: 'refresh_token', refresh_token: state.session.refresh_token });
   state.session = { ...state.session, ...pickTokens(tokens) };
   saveSession(state.session);
+}
+
+// Shared by concurrent requests, so the refresh token is used once per expiry.
+let refreshing = null;
+function refreshSession() {
+  refreshing ??= refreshTokens().finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
+}
+
+// Signs out only when the server rejects the refresh token. A network error keeps the session,
+// so a short outage doesn't log the user out.
+async function refreshOrSignOut() {
+  try {
+    await refreshSession();
+  } catch (err) {
+    if (![400, 401, 403].includes(err.status)) throw err;
+    logout();
+    setError('login-error', 'La sessió ha caducat. Torna a entrar.');
+    throw Object.assign(new Error('Session expired'), { status: 401 });
+  }
 }
 
 function pickTokens(t) {
@@ -153,6 +180,7 @@ function pickTokens(t) {
 // ---------- taxi API ----------
 
 async function apiFetch(path, { method = 'GET', body, query } = {}, retry = true) {
+  if (state.session?.refresh_token && needsRefresh(state.session.access_token)) await refreshOrSignOut();
   const url = new URL(API + path);
   if (query) for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
   const headers = {};
@@ -161,7 +189,7 @@ async function apiFetch(path, { method = 'GET', body, query } = {}, retry = true
   const res = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
 
   if (res.status === 401 && retry && state.session?.refresh_token) {
-    await refreshTokens();
+    await refreshOrSignOut();
     return apiFetch(path, { method, body, query }, false);
   }
   const text = await res.text();
