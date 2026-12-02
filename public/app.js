@@ -346,12 +346,13 @@ function setPoint(kind, { lat, lng, address }) {
     // Use the new coordinates straight away, so nothing can be priced or booked for the old ones.
     const p = marker.getLatLng();
     setPoint(kind, { lat: p.lat, lng: p.lng, address: null });
-    state[kind].addressPending = true; // Reserva waits for the street address
+    const point = state[kind];
+    point.addressPending = true; // Reserva waits for the street address
     const token = state.pickSeq[kind];
     const moved = await reverseGeocode(p.lat, p.lng);
-    if (token !== state.pickSeq[kind] || tripBusy()) return;
-    state[kind].addressPending = false;
-    if (!moved) return; // keep the coordinates as the address, as for a map click
+    point.addressPending = false;
+    // On a failed lookup the coordinates stay as the address, as for a map click.
+    if (!moved || token !== state.pickSeq[kind] || tripBusy()) return;
     state[kind].address = moved; // same point, so the prices still apply
     document.querySelector(`[name="${kind}"]`).value = moved;
   });
