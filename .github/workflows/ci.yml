@@ -76,18 +76,20 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       # One cache for the browser and the .deb files of its system libraries, per Playwright version and
-      # runner image. Downloading the .debs was the slowest part of the install (about 16 s); apt still
-      # installs them on every run, and downloads any that the image has since updated.
-      - name: Read the Playwright version
+      # runner image. Downloading the .debs was the slowest part of the install (16 s to 6 min from the
+      # apt mirror). apt still installs them on every run, and downloads any the image has since updated.
+      - name: Read the Playwright version and the runner image
         id: playwright
-        run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+          echo "image=$ImageOS" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: playwright-cache
         with:
           path: |
             ~/.cache/ms-playwright
             ~/.cache/playwright-debs
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS }}-${{ steps.playwright.outputs.version }}
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.image }}-${{ steps.playwright.outputs.version }}
       - name: Put the cached .deb files where apt looks for them
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: sudo cp ~/.cache/playwright-debs/*.deb /var/cache/apt/archives/
