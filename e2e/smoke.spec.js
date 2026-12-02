@@ -128,9 +128,65 @@ test('live booking: no taxi assigned', async ({ page }) => {
   // What the API sent when no taxi was free: status 6, never assigned, no reason.
   live = { id, estat: 6, dataAssignacio: null, motiuCancelacio: null };
   await page.clock.runFor(8000);
-  const text = "No s'ha assignat cap taxi. La reserva s'ha cancel·lat.";
+  const text = "No s'ha assignat cap taxi";
   await expect(page.locator('#booking-status')).toHaveText(text);
   await expect(page.locator('#booking-alert')).toHaveText(text);
   await expect(page.locator('#trip-steps')).toBeHidden();
   await expect(page.locator('#estimate-btn')).toBeVisible();
+});
+
+test('booking: the search timer runs, and a search with no taxi offers to book again', async ({ page }) => {
+  const start = new Date('2026-12-02T16:00:00Z');
+  await page.clock.install({ time: start });
+  await signIn(page);
+  // Invented booking: no names, phones or real coordinates.
+  const booking = { id: 7001, estat: 1, dataCreacio: start.toISOString(), import: 0, dataAssignacio: null };
+  const posts = [];
+  await page.route('**/api/booking', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({ json: { serviceId: booking.id, payment3ds2: false } });
+  });
+  await page.route(`**/api/booking/${booking.id}`, (route) => route.fulfill({ json: booking }));
+  await page.goto('/');
+
+  await page.locator('[name="origin"]').fill('Sants');
+  await page.locator('[data-search="origin"]').click();
+  await page.locator('[data-results="origin"] button', { hasText: 'Estació de Sants' }).click();
+  await page.locator('[name="destination"]').fill('Glòries');
+  await page.locator('[data-search="destination"]').click();
+  await page.locator('[data-results="destination"] button', { hasText: 'Glòries' }).click();
+  await page.locator('.service').click();
+  await page.getByRole('button', { name: 'Reserva', exact: true }).click();
+
+  const wait = page.locator('#trip-wait');
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+  await expect(wait).toContainText('Temps de cerca: 0:0');
+  await expect(wait).toContainText('Normalment triga uns 3 minuts');
+  await page.clock.runFor(125_000);
+  await expect(page.locator('#wait-time')).toHaveText(/Temps de cerca: 2:0\d/);
+  await page.clock.runFor(60_000);
+  await expect(wait).toContainText('Està trigant més del normal');
+
+  // Cancelled 3 min 25 s after it was made, with no taxi assigned and nothing charged.
+  Object.assign(booking, { estat: 6, dataCancelacio: new Date(+start + 205_000).toISOString() });
+  await page.clock.runFor(8_000);
+  const noTaxi = page.locator('#no-taxi');
+  await expect(noTaxi).toBeVisible();
+  await expect(page.locator('#booking-status')).toHaveText("No s'ha assignat cap taxi");
+  await expect(page.locator('#booking-alert')).toHaveText("No s'ha assignat cap taxi");
+  await expect(noTaxi).toHaveText('La reserva 7001 es va cancel·lar després de 3:25 de cerca. Import: 0 €.');
+  await expect(wait).toBeHidden();
+
+  // The same trip, newly priced, with the same service chosen: one tap books it again.
+  await expect(page.locator('.service.selected')).toContainText('Taxi Eco');
+  const retry = page.getByRole('button', { name: 'Torna-ho a provar' });
+  await expect(retry).toBeEnabled();
+  Object.assign(booking, { estat: 1, dataCancelacio: null });
+  await retry.click();
+  await expect(noTaxi).toBeHidden();
+  await expect(wait).toBeVisible();
+  expect(posts).toHaveLength(2);
+  expect(posts[1].type).toBe(posts[0].type);
+  expect(posts[1].recorregut).toBe(posts[0].recorregut);
 });

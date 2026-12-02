@@ -253,6 +253,17 @@ button.primary {
   border: 0;
 }
 
+/* Under the headline while searching: the time so far and what to expect. */
+.trip-wait p {
+  margin: 0 0 4px;
+}
+.wait-time {
+  font-variant-numeric: tabular-nums;
+}
+.no-taxi {
+  margin-top: 0;
+}
+
 .results {
   margin: 8px 0;
   display: flex;

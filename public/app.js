@@ -23,8 +23,9 @@ import {
 } from './lib/format.js';
 import { getLocale, paymentLabel, setLocale as setI18nLocale, statusLabel, t, translatePage } from './lib/i18n.js';
 import { isFinalStatus, normalizeBooking, normalizeEstimate, normalizeHistory, pickText } from './lib/model.js';
+import { formatElapsed, searchDuration, searchHintKey, searchSeconds } from './lib/search.js';
 import { KEYS, readItem, readJson, removeItem, writeItem, writeJson } from './lib/storage.js';
-import { phaseStep, tripStatus } from './lib/trip.js';
+import { PHASE, phaseStep, tripStatus } from './lib/trip.js';
 import { addOsmTiles, BARCELONA, clearTracking, drawRoute, drawTracking, drawTripMap, noTracking } from './map.js';
 import { setSignedIn, showView } from './views.js';
 
@@ -32,6 +33,7 @@ import { setSignedIn, showView } from './views.js';
 /** @typedef {import('./lib/model.js').Point} Point */
 /** @typedef {import('./lib/model.js').Service} Service */
 /** @typedef {import('./lib/model.js').RouteInfo} RouteInfo */
+/** @typedef {import('./lib/model.js').Booking} Booking */
 /** @typedef {'origin' | 'destination'} PointKind */
 
 const CFG = window.GW_CONFIG || {};
@@ -74,6 +76,11 @@ const state = {
   searchSeq: { origin: 0, destination: 0 }, // same idea for address searches
   pickSeq: { origin: 0, destination: 0 }, // and for map clicks and geolocation waiting on an address
   bookingInFlight: false, // POST /booking sent, no answer yet
+  cancelRequested: false, // our cancel PUT was sent for the tracked booking
+  /** @type {{ createdAt: string | null, seenSince: number, timer: ReturnType<typeof setInterval> | null }} */
+  wait: { createdAt: null, seenSince: 0, timer: null }, // the search timer
+  /** @type {string | number | null} the service of a booking that found no taxi, chosen again for Torna-ho a provar */
+  retryServiceId: null,
   /** @type {Partial<Record<PointKind, ReturnType<typeof setTimeout>>>} */
   searchTimers: {},
 };
@@ -269,6 +276,7 @@ function setPoint(kind, { lat, lng, address }) {
     $(`[name="${kind}"]`).value = moved;
   });
   state.markers[kind] = marker;
+  hideNoTaxi(); // a new trip, so the last one's result no longer applies
   resetQuote();
   refreshEstimateButton();
   if (state.origin && state.destination) getEstimate();
@@ -280,6 +288,7 @@ function clearPoint(kind) {
   state[kind] = null;
   state.markers[kind]?.remove();
   delete state.markers[kind];
+  hideNoTaxi();
   resetQuote();
   refreshEstimateButton();
 }
@@ -296,6 +305,7 @@ function resetQuote() {
   $('#services').innerHTML = '';
   $('#book-btn').classList.add('hidden');
   $('#book-btn').disabled = true;
+  $('#book-btn').textContent = t('trip.book');
   setError('booking-error', '');
 }
 
@@ -478,7 +488,10 @@ function setTripLocked(locked, { keepQuote = false } = {}) {
 /** @param {{ keepStatus?: boolean }} [options] keepStatus: leave the last headline and steps on screen */
 function leaveTrip({ keepStatus = false } = {}) {
   stopPolling();
+  stopSearchTimer();
+  hideNoTaxi();
   state.bookingId = null;
+  state.cancelRequested = false;
   state.tracking = clearTracking(state.tracking);
   $('#cancel-btn').classList.add('hidden');
   if (!keepStatus) {
@@ -549,7 +562,65 @@ function resumeActiveBooking() {
   state.bookingId = active.id;
   setTripLocked(true);
   $('#cancel-btn').classList.remove('hidden');
-  startPolling();
+  startPolling(); // the first answer starts the search timer if no taxi is assigned yet
+}
+
+// ---------- the search for a taxi, and a search that found none ----------
+
+// Shows "Temps de cerca: 2:05" under the headline until a taxi is assigned. createdAt: the booking's creation time
+// once a poll has read it; until then the timer counts from now.
+/** @param {string | null} createdAt */
+function startSearchTimer(createdAt) {
+  stopSearchTimer();
+  state.wait = { createdAt, seenSince: Date.now(), timer: setInterval(renderSearchTimer, 1000) };
+  $('#trip-wait').classList.remove('hidden');
+  renderSearchTimer();
+}
+
+function renderSearchTimer() {
+  const seconds = searchSeconds(state.wait.createdAt, state.wait.seenSince, Date.now());
+  $('#wait-time').textContent = t('wait.time', { time: formatElapsed(seconds ?? 0) });
+  const hint = t(searchHintKey(seconds));
+  // Written only when it changes, so screen readers hear it once.
+  if ($('#wait-hint').textContent !== hint) $('#wait-hint').textContent = hint;
+}
+
+function stopSearchTimer() {
+  if (state.wait.timer) clearInterval(state.wait.timer);
+  state.wait.timer = null;
+  $('#trip-wait').classList.add('hidden');
+  $('#wait-hint').textContent = '';
+}
+
+// Follows the polled booking: the timer runs while it searches and stops once a taxi is assigned.
+/** @param {Booking} b @param {import('./lib/trip.js').Phase} phase */
+function updateSearch(b, phase) {
+  if (phase !== PHASE.SEARCHING) return stopSearchTimer();
+  if (!state.wait.timer) startSearchTimer(b.createdAt);
+  else if (b.createdAt && b.createdAt !== state.wait.createdAt) {
+    state.wait.createdAt = b.createdAt;
+    renderSearchTimer();
+  }
+}
+
+// No taxi was found: say so, and get the same trip priced again with the same service chosen, so
+// one tap on Torna-ho a provar books it again.
+/** @param {Booking} b */
+function showNoTaxi(b) {
+  const seconds = searchDuration(b.createdAt, b.cancelledAt);
+  const detail =
+    seconds == null
+      ? t('noTaxi.detailNoTime', { id: b.id })
+      : t('noTaxi.detail', { id: b.id, time: formatElapsed(seconds) });
+  $('#no-taxi').textContent = b.amountCharged === 0 ? `${detail} ${t('noTaxi.notCharged')}` : detail;
+  $('#no-taxi').classList.remove('hidden');
+  if (state.retryServiceId != null && state.origin && state.destination) getEstimate();
+}
+
+function hideNoTaxi() {
+  state.retryServiceId = null;
+  $('#no-taxi').classList.add('hidden');
+  $('#no-taxi').textContent = '';
 }
 
 // ---------- estimate and booking ----------
@@ -572,6 +643,7 @@ async function getEstimate() {
     state.quote = { origin, destination };
     renderServices();
     state.routeLine = drawRoute(state.map, state.routeLine, estimate.route.wkt);
+    if (state.retryServiceId != null) chooseRetryService(state.retryServiceId);
   } catch (err) {
     if (seq !== state.estimateSeq) return;
     $('#services').textContent = '';
@@ -601,6 +673,19 @@ function renderServices() {
     el.addEventListener('click', () => selectService(s, el));
     box.appendChild(el);
   }
+}
+
+// After a search with no taxi: the same service, newly priced, under a Torna-ho a provar button.
+/** @param {string | number} id */
+function chooseRetryService(id) {
+  const i = state.services.findIndex((s) => String(s.id) === String(id));
+  const el = /** @type {HTMLElement | undefined} */ ($('#services').querySelectorAll('.service')[i]);
+  if (i < 0 || !el) {
+    $('#no-taxi').append(' ', t('noTaxi.serviceGone'));
+    return;
+  }
+  selectService(state.services[i], el);
+  $('#book-btn').textContent = t('noTaxi.retry');
 }
 
 /** @param {Service} s @param {HTMLElement} el */
@@ -635,6 +720,8 @@ async function createBooking() {
     return setError('booking-error', t('booking.addressPending'));
   }
   // Lock before sending, so the trip can't change and a second booking can't start meanwhile.
+  hideNoTaxi();
+  const serviceId = state.selectedService.id;
   state.bookingInFlight = true;
   setTripLocked(true);
   renderSteps(-1);
@@ -649,8 +736,10 @@ async function createBooking() {
     writeJson(KEYS.activeBooking, { id: String(res.serviceId), userId });
     if (sessionChanged()) return refreshEstimateButton();
     state.bookingId = res.serviceId;
+    state.retryServiceId = serviceId; // chosen again if no taxi is found
     setTripLocked(true);
     setBookingStatus(t('booking.created', { id: res.serviceId }));
+    startSearchTimer(null);
     if (res.payment3ds2 && res.url3ds2) showPaymentLink(res.url3ds2);
     startPolling(); // also after 3DS2, so a failed or abandoned payment (status 55) frees the form
     $('#cancel-btn').classList.remove('hidden');
@@ -672,10 +761,20 @@ async function createBooking() {
 /** @param {import('./lib/model.js').Booking} b */
 function applyBooking(b) {
   const { phase, text, urgent } = tripStatus(b);
-  setBookingStatus(text, { urgent });
+  // Our own cancel normally ends the trip itself; this catches one whose answer was lost, which
+  // would otherwise look like no taxi was found.
+  const ownCancel = phase === PHASE.NO_TAXI && state.cancelRequested;
+  setBookingStatus(ownCancel ? t('booking.cancelled') : text, { urgent });
   renderSteps(phaseStep(phase));
   state.tracking = drawTracking(state.map, state.tracking, b.tracking);
-  if (isFinalStatus(b.status)) endTrip();
+  updateSearch(b, phase);
+  if (!isFinalStatus(b.status)) return;
+  const retryServiceId = state.retryServiceId;
+  endTrip();
+  if (phase === PHASE.NO_TAXI && !ownCancel) {
+    state.retryServiceId = retryServiceId;
+    showNoTaxi(b);
+  }
 }
 
 function startPolling() {
@@ -712,6 +811,7 @@ function stopPolling() {
 async function cancelBooking() {
   if (!state.bookingId) return;
   if (!confirm(t('booking.confirmCancel'))) return;
+  state.cancelRequested = true; // set before the PUT, in case its answer is lost
   try {
     await api.request(`/booking/${encodeURIComponent(state.bookingId)}/cancel`, {
       method: 'PUT',
@@ -722,6 +822,7 @@ async function cancelBooking() {
     renderSteps(-1);
     setBookingStatus(t('booking.cancelled'), { urgent: true });
   } catch (err) {
+    // cancelRequested stays set: the cancel may have gone through with only its answer lost.
     setError('booking-error', t('booking.cancelFailed', { error: errorText(err) }));
   }
 }

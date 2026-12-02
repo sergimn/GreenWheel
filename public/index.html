@@ -153,6 +153,11 @@
           <li data-i18n="steps.finished">Finalitzat</li>
         </ol>
         <p id="booking-status" class="status"></p>
+        <div id="trip-wait" class="trip-wait hidden">
+          <p id="wait-time" class="wait-time"></p>
+          <p id="wait-hint" class="status" aria-live="polite"></p>
+        </div>
+        <p id="no-taxi" class="status no-taxi hidden"></p>
         <!-- Screen readers hear status changes here, once each, rather than every poll. -->
         <p id="booking-announce" class="sr-only" role="status"></p>
         <p id="booking-alert" class="sr-only" role="alert"></p>

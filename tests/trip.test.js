@@ -91,7 +91,7 @@ test('tripStatus: the headline names the phase, adds the car once assigned, and 
   assert.equal(here.text, 'El taxi és a la porta — Toyota · 1234ABC');
   assert.equal(here.urgent, true);
   const noTaxi = tripStatus(normalizeBooking({ ...PICKUP, estat: 6 }));
-  assert.equal(noTaxi.text, "No s'ha assignat cap taxi. La reserva s'ha cancel·lat.");
+  assert.equal(noTaxi.text, "No s'ha assignat cap taxi");
   assert.equal(noTaxi.urgent, true);
   // Codes this app doesn't know keep showing the code, as before.
   assert.equal(tripStatus(normalizeBooking({ estat: 7 })).text, 'Estat 7');

@@ -79,6 +79,16 @@ export const MESSAGES = {
     'booking.cancelled': 'Reserva cancel·lada.',
     'booking.cancelFailed': "No s'ha pogut cancel·lar: {error}",
 
+    // waiting for a taxi, and a search that found none (see lib/search.js)
+    'wait.time': 'Temps de cerca: {time}',
+    'wait.hint': 'Normalment triga uns 3 minuts. Et direm quan tinguis un taxi assignat.',
+    'wait.hintLong': 'Està trigant més del normal. Seguim buscant; pots cancel·lar si ho prefereixes.',
+    'noTaxi.detail': 'La reserva {id} es va cancel·lar després de {time} de cerca.',
+    'noTaxi.detailNoTime': 'La reserva {id} es va cancel·lar sense cap taxi assignat.',
+    'noTaxi.notCharged': 'Import: 0 €.',
+    'noTaxi.retry': 'Torna-ho a provar',
+    'noTaxi.serviceGone': 'El servei que havies triat ja no està disponible. Tria’n un altre.',
+
     // booking statuses (codes from the API, see STATUS in model.js)
     'status.0': 'Pendent',
     'status.0.5': 'Pagament pendent',
@@ -103,7 +113,7 @@ export const MESSAGES = {
     'phase.atDoor': 'El taxi és a la porta',
     'phase.onBoard': 'Ets a bord',
     'phase.finished': 'Trajecte finalitzat',
-    'phase.noTaxi': "No s'ha assignat cap taxi. La reserva s'ha cancel·lat.",
+    'phase.noTaxi': "No s'ha assignat cap taxi",
     'phase.cancelled': "La reserva s'ha cancel·lat",
     'phase.paymentCancelled': "El pagament s'ha cancel·lat",
 
