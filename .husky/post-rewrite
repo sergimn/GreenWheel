@@ -1,1 +1,2 @@
-node scripts/write-version.js
+# Never fails a git command: without node on PATH (some GUI clients) the file just stays as it was.
+command -v node >/dev/null 2>&1 && node scripts/write-version.js || true

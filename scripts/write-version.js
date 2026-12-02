@@ -1,6 +1,7 @@
 // Writes public/version.js with the commit the files come from, so the top bar shows it.
 // Run by `npm install`, `npm run serve` and the git hooks after a commit, checkout, merge or rebase,
-// so a local copy stays current with any web server. The Pages deploy runs it with GITHUB_SHA set.
+// so a local copy stays current with any web server (git reset runs no hook: run this or `npm run serve`
+// after one). With GITHUB_SHA set it uses that. The Pages deploy writes the same file itself in pages.yml.
 // It never fails: without git it writes 'dev'. The file is generated, so it is not committed.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
