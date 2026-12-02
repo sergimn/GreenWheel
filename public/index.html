@@ -206,6 +206,99 @@
       </aside>
     </main>
 
+    <!-- Reserva opens this before anything is booked: what will be booked, the address texts the driver
+         reads (short ones instead of Nominatim's long names), and the choice to give no destination. -->
+    <dialog id="confirm-dialog" class="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-intro">
+      <form id="confirm-form" class="confirm-form">
+        <div class="confirm-head">
+          <h2 id="confirm-title" data-i18n="confirm.title">Confirma la reserva</h2>
+          <button
+            id="confirm-close"
+            type="button"
+            class="close"
+            aria-label="Tanca"
+            data-i18n-aria-label="confirm.close"
+          >
+            ×
+          </button>
+        </div>
+        <p id="confirm-intro" class="hint" data-i18n="confirm.intro">Revisa què s'enviarà abans de demanar el taxi.</p>
+
+        <div class="confirm-service">
+          <p class="confirm-service-row"><span id="confirm-service"></span><span id="confirm-price"></span></p>
+          <p id="confirm-facts" class="hint"></p>
+        </div>
+
+        <div class="confirm-point">
+          <label for="confirm-origin" data-i18n="trip.origin">Origen</label>
+          <input
+            id="confirm-origin"
+            type="text"
+            maxlength="100"
+            autocomplete="off"
+            enterkeyhint="done"
+            aria-describedby="confirm-origin-point"
+          />
+          <div class="confirm-point-foot">
+            <span id="confirm-origin-point" class="hint"></span>
+            <button
+              type="button"
+              class="link"
+              data-restore="origin"
+              aria-label="Restaura el nom suggerit per a l'origen"
+              data-i18n-aria-label="confirm.restoreOrigin"
+              data-i18n="confirm.restore"
+            >
+              Restaura
+            </button>
+          </div>
+        </div>
+
+        <div id="confirm-destination-box" class="confirm-point">
+          <label for="confirm-destination" data-i18n="trip.destination">Destinació</label>
+          <input
+            id="confirm-destination"
+            type="text"
+            maxlength="100"
+            autocomplete="off"
+            enterkeyhint="done"
+            aria-describedby="confirm-destination-point"
+          />
+          <div class="confirm-point-foot">
+            <span id="confirm-destination-point" class="hint"></span>
+            <button
+              type="button"
+              class="link"
+              data-restore="destination"
+              aria-label="Restaura el nom suggerit per a la destinació"
+              data-i18n-aria-label="confirm.restoreDestination"
+              data-i18n="confirm.restore"
+            >
+              Restaura
+            </button>
+          </div>
+        </div>
+        <div id="confirm-none-box" class="confirm-point hidden">
+          <span class="confirm-point-title" data-i18n="trip.destination">Destinació</span>
+          <p class="confirm-none" data-i18n="confirm.noDestinationNote">
+            Cap. La diràs al taxista quan pugis. El preu el marcarà el taxímetre.
+          </p>
+        </div>
+        <label class="confirm-check">
+          <input id="confirm-no-destination" type="checkbox" />
+          <span data-i18n="confirm.noDestination">Sense destinació: la diré al taxista</span>
+        </label>
+
+        <p class="hint confirm-info" data-i18n="confirm.info">
+          El taxista veurà aquests textos. Els punts del mapa no canvien.
+        </p>
+        <div class="confirm-actions">
+          <button id="confirm-back" type="button" class="ghost" data-i18n="confirm.back" autofocus>Tornar</button>
+          <button id="confirm-submit" type="submit" data-i18n="confirm.submit">Confirma i reserva</button>
+        </div>
+      </form>
+    </dialog>
+
     <!-- History -->
     <main id="history-view" class="history hidden">
       <div class="history-head">

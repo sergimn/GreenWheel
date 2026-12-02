@@ -157,6 +157,15 @@ test('normalizeBooking: no planned route when the passenger gave no destination'
   assert.equal(b.dropoff, null);
 });
 
+test('normalizeBooking: a booking sent with no destination may come back with no address at all', () => {
+  for (const destiAddress of [null, '', ' ']) {
+    const b = normalizeBooking({ ...rawBooking, destiAddress, destiX: '0', destiY: '0' });
+    assert.equal(b.hasDestination, false, String(destiAddress));
+    assert.equal(b.dropoff, null);
+    assert.equal(b.plannedRoute, null);
+  }
+});
+
 test('normalizeBooking: a destination that is only the city is a destination, but not an exact one', () => {
   // Phone bookings can say "bcn, España", geocoded to the city centre.
   const b = normalizeBooking({ ...rawBooking, destiAddress: 'bcn, España', destiX: '2.1686', destiY: '41.3874' });

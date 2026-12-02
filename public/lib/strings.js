@@ -84,6 +84,24 @@ export const MESSAGES = {
     'booking.cancelFailed': "No s'ha pogut cancel·lar: {error}",
     'booking.alreadyActive': "Ja tens un taxi en curs. Segueix-lo o cancel·la'l abans de demanar-ne un altre.",
 
+    // index.html: the popup Reserva opens before anything is booked (see lib/confirm.js)
+    'confirm.title': 'Confirma la reserva',
+    'confirm.intro': "Revisa què s'enviarà abans de demanar el taxi.",
+    'confirm.close': 'Tanca',
+    'confirm.restore': 'Restaura',
+    'confirm.restoreOrigin': "Restaura el nom suggerit per a l'origen",
+    'confirm.restoreDestination': 'Restaura el nom suggerit per a la destinació',
+    'confirm.noDestination': 'Sense destinació: la diré al taxista',
+    'confirm.noDestinationNote': 'Cap. La diràs al taxista quan pugis. El preu el marcarà el taxímetre.',
+    'confirm.info': 'El taxista veurà aquests textos. Els punts del mapa no canvien.',
+    'confirm.back': 'Tornar',
+    'confirm.submit': 'Confirma i reserva',
+    // the popup's texts that change
+    'confirm.submitNoDestination': 'Reserva sense destinació',
+    'confirm.mapPoint': 'Punt del mapa: {address}',
+    'confirm.meterPrice': 'Al taxímetre',
+    'confirm.cash': 'En efectiu al taxista',
+
     // active bookings (GET /booking/user/{id}/active), also those made by phone or in another app
     'active.ongoing': 'Tens un taxi en curs: {route} ({status})',
     'active.follow': 'Segueix-lo',
