@@ -35,6 +35,13 @@ export function statusLabel(code) {
   return label === key ? t('status.unknown', { code: code ?? '?' }) : label;
 }
 
+// A rough age for "updated … ago": seconds under a minute, then whole minutes.
+/** @param {number} ms */
+export function ageText(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? t('age.seconds', { n: s }) : t('age.minutes', { n: Math.floor(s / 60) });
+}
+
 /** @param {unknown} code a payment method code from the API */
 export function paymentLabel(code) {
   const key = `payment.${code}`;

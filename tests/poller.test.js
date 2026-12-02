@@ -133,17 +133,15 @@ test('an error before any success reports lastSuccessAt as null', async () => {
   assert.equal(errors[0].e.message, 'offline');
 });
 
-test('pollNow polls at once and drops the reply it overtook', async () => {
+test('pollNow does nothing while a request is on its way', async () => {
   const { clock, f, results, poller } = setup();
   poller.start();
-  poller.pollNow(); // e.g. the tab came back while the first request hung
-  assert.equal(f.calls.length, 2);
-  f.calls[1].resolve('new');
+  poller.pollNow(); // e.g. pageshow and visibilitychange both fire while the first request is out
+  assert.equal(f.calls.length, 1);
+  f.calls[0].resolve('first');
   await flush();
-  f.calls[0].resolve('old');
-  await flush();
-  assert.deepEqual(results, ['new']);
-  assert.deepEqual(clock.pending(), [8000]); // one timer, not two
+  assert.deepEqual(results, ['first']);
+  assert.deepEqual(clock.pending(), [8000]);
 });
 
 test('pollNow replaces the waiting timer', async () => {
@@ -199,5 +197,60 @@ test('start after stop begins a fresh chain with no errors counted', async () =>
   f.calls[1].reject(new Error('y'));
   await flush();
   assert.equal(errors.at(-1).failures, 1);
+  assert.deepEqual(clock.pending(), [8000]);
+});
+
+test('onError can stop the poller (a 403 or 404 ends the trip)', async () => {
+  const clock = fakeClock();
+  const f = manualFetch();
+  const poller = createPoller({
+    fetch: f.fetch,
+    onResult: () => {},
+    onError: () => poller.stop(),
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+  });
+  poller.start();
+  f.calls[0].reject(Object.assign(new Error('gone'), { status: 404 }));
+  await flush();
+  assert.deepEqual(clock.pending(), []);
+});
+
+test('an error arriving after stop is dropped', async () => {
+  const { clock, f, errors, poller } = setup();
+  poller.start();
+  poller.stop();
+  f.calls[0].reject(new Error('late'));
+  await flush();
+  assert.deepEqual(errors, []);
+  assert.deepEqual(clock.pending(), []);
+});
+
+test('start while running begins a new chain and drops the old reply', async () => {
+  const { clock, f, results, poller } = setup();
+  poller.start();
+  poller.start();
+  assert.equal(f.calls.length, 2);
+  f.calls[0].resolve('old');
+  await flush();
+  assert.deepEqual(results, []);
+  f.calls[1].resolve('new');
+  await flush();
+  assert.deepEqual(results, ['new']);
+  assert.deepEqual(clock.pending(), [8000]);
+});
+
+test('a throwing callback is logged and polling goes on', async (t) => {
+  const logged = [];
+  t.mock.method(console, 'error', (e) => logged.push(e));
+  const { clock, f, poller } = setup({
+    onResult: () => {
+      throw new Error('render bug');
+    },
+  });
+  poller.start();
+  f.calls[0].resolve('x');
+  await flush();
+  assert.equal(logged[0].message, 'render bug');
   assert.deepEqual(clock.pending(), [8000]);
 });

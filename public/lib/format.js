@@ -15,13 +15,6 @@ export function formatPrice(s) {
   return `${a} – ${b} €`;
 }
 
-// A rough age for "updated … ago": seconds under a minute, then whole minutes.
-/** @param {number} ms */
-export function formatAge(ms) {
-  const s = Math.max(0, Math.round(ms / 1000));
-  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min`;
-}
-
 /** @param {string | null | undefined} iso @param {string} [locale] */
 export function formatDate(iso, locale = 'ca') {
   if (!iso) return '';

@@ -1,6 +1,7 @@
 // Polls one thing on a chain of timeouts: the next request starts only after the last one answered,
-// so slow replies never pile up. No DOM access: the page calls pollNow() on visibilitychange,
-// pageshow and online, and gets each result or error through the callbacks.
+// so slow replies never pile up, and a reply from before stop() or a restart is dropped.
+// No DOM access: the page calls pollNow() on visibilitychange, pageshow and online, and gets each
+// result or error through the callbacks.
 
 export const POLL_INTERVAL_MS = 8000;
 // Waits after 1, 2 and 3+ errors in a row. Reset by the next success.
@@ -13,7 +14,7 @@ export const ERROR_BACKOFF_MS = [8000, 16000, 30000];
  * @param {number[]} [backoffMs]
  */
 export function nextDelay(failures, intervalMs = POLL_INTERVAL_MS, backoffMs = ERROR_BACKOFF_MS) {
-  if (failures <= 0) return intervalMs;
+  if (failures <= 0 || !backoffMs.length) return intervalMs;
   return backoffMs[Math.min(failures, backoffMs.length) - 1];
 }
 
@@ -40,7 +41,7 @@ export function nextDelay(failures, intervalMs = POLL_INTERVAL_MS, backoffMs = E
  * @typedef {object} Poller
  * @property {() => void} start polls at once, then keeps polling until stop()
  * @property {() => void} stop drops any reply still on its way
- * @property {() => void} pollNow polls at once if running; a reply still on its way is then dropped
+ * @property {() => void} pollNow polls at once if running and no request is on its way
  * @property {() => boolean} isRunning
  */
 
@@ -61,6 +62,7 @@ export function createPoller({
 }) {
   let running = false;
   let seq = 0; // bumped by each poll and by stop(), so only the newest request's reply counts
+  let inFlight = false;
   let timer = /** @type {any} */ (null);
   let failures = 0;
   /** @type {number | null} */
@@ -80,6 +82,7 @@ export function createPoller({
     if (!running) return;
     clear();
     const mine = ++seq;
+    inFlight = true;
     /** @type {{ ok: true, value: T } | { ok: false, error: unknown }} */
     let outcome;
     try {
@@ -87,22 +90,31 @@ export function createPoller({
     } catch (error) {
       outcome = { ok: false, error };
     }
-    if (!running || mine !== seq) return; // stopped, or a newer poll took over
-    if (outcome.ok) {
-      failures = 0;
-      lastSuccessAt = now();
-      // Scheduled first, so a callback that calls stop() or pollNow() has the last word.
-      schedule();
-      onResult(outcome.value);
-    } else {
-      failures += 1;
-      schedule();
-      onError(outcome.error, { failures, lastSuccessAt });
+    if (mine !== seq) return; // stopped, or restarted with a new chain
+    inFlight = false;
+    if (!running) return;
+    // Scheduled before the callback, so a callback that calls stop() or pollNow() has the last word.
+    try {
+      if (outcome.ok) {
+        failures = 0;
+        lastSuccessAt = now();
+        schedule();
+        onResult(outcome.value);
+      } else {
+        failures += 1;
+        schedule();
+        onError(outcome.error, { failures, lastSuccessAt });
+      }
+    } catch (err) {
+      // A bug in a callback must not stop polling or leave a rejected promise nobody awaits.
+      console.error(err);
     }
   }
 
   return {
     start() {
+      seq += 1; // a reply from before a restart is dropped
+      inFlight = false;
       running = true;
       failures = 0;
       lastSuccessAt = null;
@@ -111,10 +123,12 @@ export function createPoller({
     stop() {
       running = false;
       seq += 1;
+      inFlight = false;
       clear();
     },
     pollNow() {
-      if (running) poll();
+      // A request on its way is at least as fresh as a new one would be, so it is left to answer.
+      if (running && !inFlight) poll();
     },
     isRunning: () => running,
   };

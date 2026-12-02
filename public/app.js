@@ -9,7 +9,6 @@ import { buildBookingRequest, buildEstimateQuery } from './lib/booking.js';
 import {
   escapeHtml,
   exportableSession,
-  formatAge,
   formatDate,
   formatDistance,
   formatPrice,
@@ -22,7 +21,15 @@ import {
   resolveLocale,
   shortAddress,
 } from './lib/format.js';
-import { getLocale, paymentLabel, setLocale as setI18nLocale, statusLabel, t, translatePage } from './lib/i18n.js';
+import {
+  ageText,
+  getLocale,
+  paymentLabel,
+  setLocale as setI18nLocale,
+  statusLabel,
+  t,
+  translatePage,
+} from './lib/i18n.js';
 import { isFinalStatus, normalizeBooking, normalizeEstimate, normalizeHistory, pickText } from './lib/model.js';
 import { createPoller } from './lib/poller.js';
 import { KEYS, readItem, readJson, removeItem, writeItem, writeJson } from './lib/storage.js';
@@ -57,6 +64,8 @@ const state = {
   bookingId: null,
   /** @type {import('./lib/poller.js').Poller | null} follows the active booking */
   poller: null,
+  /** @type {ReturnType<typeof setInterval> | null} keeps "Actualitzat fa …" current */
+  freshnessTimer: null,
   /** @type {{ prefix: string, phone: string } | null} */
   smsIdentity: null,
   /** @type {any} the Leaflet map of the booking screen */
@@ -644,12 +653,19 @@ function applyBooking(b) {
   if (isFinalStatus(b.status)) endTrip();
 }
 
-// How fresh the shown status is. Empty while polls work; after an error the last good status stays.
-/** @param {string} text */
+// How fresh the shown status is. Hidden while polls work; after an error the last good status
+// stays and this line says how old it is, counting up every second until a poll works again.
+/** @param {string | ((now: number) => string)} text */
 function showFreshness(text) {
+  if (state.freshnessTimer) clearInterval(state.freshnessTimer);
+  state.freshnessTimer = null;
   const el = $('#booking-freshness');
-  el.textContent = text;
+  const write = () => {
+    el.textContent = typeof text === 'function' ? text(Date.now()) : text;
+  };
+  write();
   el.classList.toggle('hidden', !text);
+  if (typeof text === 'function') state.freshnessTimer = setInterval(write, 1000);
 }
 
 function startPolling() {
@@ -672,11 +688,8 @@ function startPolling() {
         endTrip();
         return;
       }
-      showFreshness(
-        lastSuccessAt == null
-          ? t('booking.statusFailed', { error: errorText(err) })
-          : t('booking.updatedAgo', { age: formatAge(Date.now() - lastSuccessAt) }),
-      );
+      if (lastSuccessAt == null) showFreshness(t('booking.statusFailed', { error: errorText(err) }));
+      else showFreshness((now) => t('booking.updatedAgo', { age: ageText(now - lastSuccessAt) }));
     },
   });
   state.poller = poller;
