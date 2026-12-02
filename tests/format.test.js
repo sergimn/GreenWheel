@@ -35,11 +35,11 @@ test('formatDistance: values under 1 km are shown in metres', () => {
 });
 
 test('formatPrice: closed prices show the fixed price', () => {
-  assert.equal(formatPrice({ closedPrice: true, price: 12 }), '12 €');
+  assert.equal(formatPrice({ closedPrice: true, price: 12, priceRange: null }), '12 €');
 });
 
 test('formatPrice: open prices show the estimate range', () => {
-  assert.equal(formatPrice({ closedPrice: false, priceStimate: [11.65, 14.55] }), '11.65 – 14.55 €');
+  assert.equal(formatPrice({ closedPrice: false, priceRange: [11.65, 14.55] }), '11.65 – 14.55 €');
 });
 
 test('parseLineString: returns Leaflet [lat, lng] pairs from lng lat coordinates', () => {

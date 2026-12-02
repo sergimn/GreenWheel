@@ -1,0 +1,153 @@
+// Every UI text, by locale. Only Catalan is written so far: any key missing in another locale falls
+// back to Catalan (see i18n.js). To add a language, add an object under its code with the same keys.
+// {name} placeholders are filled by t(key, { name: value }).
+
+export const MESSAGES = {
+  ca: {
+    // index.html: top bar
+    'top.language': 'Idioma',
+    'top.session': 'Sessió',
+    'top.history': 'Historial',
+    'top.logout': 'Sortir',
+    'top.version': 'Versió {version}',
+
+    // index.html: login
+    'login.title': 'Entra',
+    'login.tabSms': 'Codi SMS',
+    'login.tabPassword': 'Email i contrasenya',
+    'login.country': 'País',
+    'login.phone': 'Telèfon',
+    'login.sendCode': 'Envia codi',
+    'login.code': 'Codi rebut',
+    'login.submit': 'Entra',
+    'login.email': 'Email',
+    'login.password': 'Contrasenya',
+    'login.import': 'Importa una sessió',
+
+    // login messages
+    'login.sendFailed': "No s'ha pogut enviar el codi: {error}",
+    'login.askCodeFirst': 'Primer demana el codi.',
+    'login.codeFailed': 'Codi incorrecte o error: {error}',
+    'login.failed': "No s'ha pogut entrar: {error}",
+    'login.missingSecret': 'falta clientSecret a public/config.js',
+
+    // index.html: booking form
+    'trip.defaultHint': 'Tria origen i destinació: escriu una adreça, fes clic al mapa o fes servir la teva ubicació.',
+    'trip.origin': 'Origen',
+    'trip.destination': 'Destinació',
+    'trip.addressPlaceholder': 'Carrer, número, ciutat',
+    'trip.search': 'Cerca',
+    'trip.pickOnMap': 'Mapa',
+    'trip.useLocation': '📍 Fes servir la meva ubicació',
+    'trip.estimate': 'Veure preus',
+    'trip.book': 'Reserva',
+    'trip.cancel': 'Cancel·la la reserva',
+
+    // map and address search
+    'map.findingAddress': "Buscant l'adreça…",
+    'map.pointChosen': 'Punt seleccionat. Pots arrossegar el marcador per ajustar-lo.',
+    'map.pickOrigin': "Fes clic al mapa per triar l'origen. Esc per cancel·lar.",
+    'map.pickDestination': 'Fes clic al mapa per triar la destinació. Esc per cancel·lar.',
+    'map.tripLocked': 'Tens una reserva en curs. Cancel·la-la o espera que acabi per demanar-ne una altra.',
+    'map.taxi': 'Taxi',
+    'map.start': 'Inici',
+    'map.end': 'Final',
+    'search.searching': 'Cercant…',
+    'search.noResults': 'Cap resultat. Prova amb una altra adreça o tria el punt al mapa.',
+    'search.failed': 'Error de cerca: {error}',
+    'locate.unsupported': 'Aquest navegador no pot donar la ubicació. Escriu l’adreça o tria-la al mapa.',
+    'locate.searching': 'Buscant la teva ubicació…',
+    'locate.denied': "Has denegat l'accés a la ubicació. Pots activar-lo a la configuració del navegador.",
+    'locate.failed': "No s'ha pogut obtenir la ubicació. Torna-ho a provar o escriu l'adreça.",
+
+    // estimate and booking
+    'estimate.loading': 'Calculant…',
+    'estimate.failed': "No s'han pogut obtenir preus: {error}",
+    'estimate.none': 'Cap servei disponible per a aquest trajecte.',
+    'service.fallbackTitle': 'Servei {id}',
+    'service.capacity': '{people} persones · {luggage} maletes',
+    'booking.addressesChanged': 'Les adreces han canviat. Torna a calcular els preus.',
+    'booking.paymentNeeded': 'Cal confirmar el pagament: ',
+    'booking.paymentLink': 'obre la pàgina de pagament 3DS2',
+    'booking.created': 'Reserva creada ({id}).',
+    'booking.createFailed': "No s'ha pogut crear la reserva: {error}",
+    'booking.status': 'Estat: {status}',
+    'booking.statusFailed': "No s'ha pogut consultar l'estat: {error}",
+    'booking.confirmCancel': 'Vols cancel·lar aquesta reserva?',
+    'booking.cancelled': 'Reserva cancel·lada.',
+    'booking.cancelFailed': "No s'ha pogut cancel·lar: {error}",
+
+    // booking statuses (codes from the API, see STATUS in model.js)
+    'status.0': 'Pendent',
+    'status.0.5': 'Pagament pendent',
+    'status.1': 'Integrat',
+    'status.1.25': 'Acceptada',
+    'status.1.5': 'Cercant taxi',
+    'status.1.75': 'Esperant importació',
+    'status.2': 'En camí',
+    'status.3': 'Taxi a la porta',
+    'status.4': 'Passatger a bord',
+    'status.5': 'Finalitzat',
+    'status.6': 'Cancel·lat',
+    'status.55': 'Pagament cancel·lat',
+    'status.unknown': 'Estat {code}',
+
+    // payment methods (see PAYMENT in model.js)
+    'payment.0': 'Efectiu',
+    'payment.1': 'Targeta',
+    'payment.2': 'Empresa',
+    'payment.3': 'Efectiu i empresa',
+    'payment.4': 'TPV',
+
+    // index.html: history
+    'history.back': '← Tornar',
+    'history.title': 'Historial de reserves',
+    'history.pick': "Tria una reserva per veure'n els detalls.",
+
+    // history messages
+    'history.loading': 'Carregant…',
+    'history.empty': 'No tens reserves.',
+    'history.failed': "No s'ha pogut carregar l'historial: {error}",
+    'history.detailFailed': "No s'han pogut carregar els detalls: {error}",
+    'history.legendBoth': 'Línia verda: recorregut GPS real · discontínua: ruta prevista',
+    'history.legendGps': 'Línia verda: recorregut GPS real',
+    'history.noGps': 'Aquesta reserva no té dades GPS.',
+    'detail.id': 'Reserva',
+    'detail.date': 'Data',
+    'detail.status': 'Estat',
+    'detail.service': 'Servei',
+    'detail.origin': 'Origen',
+    'detail.destination': 'Destinació',
+    'detail.estimatedPrice': 'Preu estimat',
+    'detail.finalPrice': 'Preu final',
+    'detail.estimatedDistance': 'Distància estimada',
+    'detail.estimatedDuration': 'Durada estimada',
+    'detail.realDistance': 'Distància real',
+    'detail.realDuration': 'Durada real',
+    'detail.vehicle': 'Vehicle',
+    'detail.payment': 'Pagament',
+    'detail.assigned': 'Assignada',
+    'detail.finished': 'Finalitzada',
+    'detail.cancelled': 'Cancel·lada',
+
+    // index.html: session token
+    'token.back': '← Tornar',
+    'token.title': 'Sessió',
+    'token.warningTitle': 'Atenció:',
+    'token.warningBody':
+      "aquest token és com una contrasenya. Qui el tingui pot entrar al teu compte, veure les teves reserves i cancel·lar-les. No el comparteixis, no l'enviïs per correu ni per xat, i no el guardis en un ordinador compartit.",
+    'token.export': 'Exporta',
+    'token.reveal': 'Mostra el token',
+    'token.copy': 'Copia',
+    'token.hide': 'Amaga',
+    'token.import': 'Importa',
+    'token.importHint': "Enganxa una sessió exportada. Substituirà la sessió actual d'aquest navegador.",
+    'token.importSubmit': 'Importa i entra',
+
+    // token messages
+    'token.copied': 'Sessió copiada al porta-retalls.',
+    'token.copyFailed': "No s'ha pogut copiar: selecciona el text manualment.",
+    'token.invalidJson': 'El text no és JSON vàlid.',
+    'token.missingFields': 'Falta access_token o userId.',
+  },
+};

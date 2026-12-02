@@ -1,2 +1,4 @@
 node_modules/
 public/config.js
+test-results/
+playwright-report/

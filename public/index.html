@@ -18,29 +18,29 @@
       <span class="brand"><img src="logo.svg" alt="" width="28" height="28" /><strong>Green Wheel</strong></span>
       <div class="top-actions">
         <span id="app-version" class="version"></span>
-        <select id="lang-select" class="lang-select" aria-label="Idioma">
+        <select id="lang-select" class="lang-select" aria-label="Idioma" data-i18n-aria-label="top.language">
           <option value="ca">Català</option>
           <option value="es">Español</option>
           <option value="en">English</option>
         </select>
-        <button id="token-btn" class="ghost hidden">Sessió</button>
-        <button id="history-btn" class="ghost hidden">Historial</button>
-        <button id="logout-btn" class="ghost hidden">Sortir</button>
+        <button id="token-btn" class="ghost hidden" data-i18n="top.session">Sessió</button>
+        <button id="history-btn" class="ghost hidden" data-i18n="top.history">Historial</button>
+        <button id="logout-btn" class="ghost hidden" data-i18n="top.logout">Sortir</button>
       </div>
     </header>
 
     <!-- Login -->
     <section id="login-view" class="panel hidden">
-      <h1>Entra</h1>
+      <h1 data-i18n="login.title">Entra</h1>
       <div class="tabs">
-        <button data-tab="sms" class="tab active">Codi SMS</button>
-        <button data-tab="password" class="tab">Email i contrasenya</button>
+        <button data-tab="sms" class="tab active" data-i18n="login.tabSms">Codi SMS</button>
+        <button data-tab="password" class="tab" data-i18n="login.tabPassword">Email i contrasenya</button>
       </div>
 
       <form id="login-sms" class="form">
         <div class="phone-row">
           <label class="country"
-            >País
+            ><span data-i18n="login.country">País</span>
             <select name="prefix" required>
               <option value="34" selected>🇪🇸 +34</option>
               <option value="351">🇵🇹 +351</option>
@@ -49,7 +49,7 @@
             </select>
           </label>
           <label class="grow"
-            >Telèfon
+            ><span data-i18n="login.phone">Telèfon</span>
             <input
               name="phone"
               type="tel"
@@ -60,27 +60,29 @@
             />
           </label>
         </div>
-        <button type="submit">Envia codi</button>
+        <button type="submit" data-i18n="login.sendCode">Envia codi</button>
         <label class="hidden" id="code-row"
-          >Codi rebut
+          ><span data-i18n="login.code">Codi rebut</span>
           <input name="code" inputmode="numeric" autocomplete="one-time-code" />
         </label>
-        <button type="button" id="verify-sms-btn" class="hidden">Entra</button>
+        <button type="button" id="verify-sms-btn" class="hidden" data-i18n="login.submit">Entra</button>
       </form>
 
       <form id="login-password" class="form hidden">
         <label
-          >Email
+          ><span data-i18n="login.email">Email</span>
           <input name="email" type="email" required />
         </label>
         <label
-          >Contrasenya
+          ><span data-i18n="login.password">Contrasenya</span>
           <input name="password" type="password" required />
         </label>
-        <button type="submit">Entra</button>
+        <button type="submit" data-i18n="login.submit">Entra</button>
       </form>
 
-      <button type="button" id="login-import-btn" class="ghost full">Importa una sessió</button>
+      <button type="button" id="login-import-btn" class="ghost full" data-i18n="login.import">
+        Importa una sessió
+      </button>
       <p id="login-error" class="error hidden"></p>
     </section>
 
@@ -90,37 +92,61 @@
 
       <aside class="sidebar">
         <p class="hint" id="map-hint">
-          Tria origen i destinació: escriu una adreça, fes clic al mapa o fes servir la teva ubicació.
+          <span data-i18n="trip.defaultHint"
+            >Tria origen i destinació: escriu una adreça, fes clic al mapa o fes servir la teva ubicació.</span
+          >
         </p>
 
         <form id="address-form" class="form">
           <label
-            >Origen
+            ><span data-i18n="trip.origin">Origen</span>
             <div class="row">
-              <input name="origin" placeholder="Carrer, número, ciutat" autocomplete="off" />
-              <button type="button" class="ghost" data-search="origin">Cerca</button>
-              <button type="button" class="ghost" data-pick="origin" aria-pressed="false">Mapa</button>
+              <input
+                name="origin"
+                placeholder="Carrer, número, ciutat"
+                data-i18n-placeholder="trip.addressPlaceholder"
+                autocomplete="off"
+              />
+              <button type="button" class="ghost" data-search="origin" data-i18n="trip.search">Cerca</button>
+              <button type="button" class="ghost" data-pick="origin" aria-pressed="false" data-i18n="trip.pickOnMap">
+                Mapa
+              </button>
             </div>
           </label>
-          <button type="button" id="locate-btn" class="link">📍 Fes servir la meva ubicació</button>
+          <button type="button" id="locate-btn" class="link" data-i18n="trip.useLocation">
+            📍 Fes servir la meva ubicació
+          </button>
           <div class="results" data-results="origin" aria-live="polite"></div>
           <label
-            >Destinació
+            ><span data-i18n="trip.destination">Destinació</span>
             <div class="row">
-              <input name="destination" placeholder="Carrer, número, ciutat" autocomplete="off" />
-              <button type="button" class="ghost" data-search="destination">Cerca</button>
-              <button type="button" class="ghost" data-pick="destination" aria-pressed="false">Mapa</button>
+              <input
+                name="destination"
+                placeholder="Carrer, número, ciutat"
+                data-i18n-placeholder="trip.addressPlaceholder"
+                autocomplete="off"
+              />
+              <button type="button" class="ghost" data-search="destination" data-i18n="trip.search">Cerca</button>
+              <button
+                type="button"
+                class="ghost"
+                data-pick="destination"
+                aria-pressed="false"
+                data-i18n="trip.pickOnMap"
+              >
+                Mapa
+              </button>
             </div>
           </label>
           <div class="results" data-results="destination" aria-live="polite"></div>
         </form>
 
-        <button id="estimate-btn" class="primary" disabled>Veure preus</button>
+        <button id="estimate-btn" class="primary" disabled data-i18n="trip.estimate">Veure preus</button>
         <div id="services" class="services"></div>
 
-        <button id="book-btn" class="primary hidden" disabled>Reserva</button>
+        <button id="book-btn" class="primary hidden" disabled data-i18n="trip.book">Reserva</button>
         <p id="booking-status" class="status"></p>
-        <button id="cancel-btn" class="ghost hidden">Cancel·la la reserva</button>
+        <button id="cancel-btn" class="ghost hidden" data-i18n="trip.cancel">Cancel·la la reserva</button>
         <p id="booking-error" class="error hidden"></p>
       </aside>
     </main>
@@ -128,43 +154,50 @@
     <!-- History -->
     <main id="history-view" class="history hidden">
       <div class="history-head">
-        <button id="history-back-btn" class="ghost" type="button">← Tornar</button>
-        <h2>Historial de reserves</h2>
+        <button id="history-back-btn" class="ghost" type="button" data-i18n="history.back">← Tornar</button>
+        <h2 data-i18n="history.title">Historial de reserves</h2>
       </div>
       <div class="history-grid">
         <div id="history-list" class="history-list"></div>
-        <div id="history-detail" class="history-detail">Tria una reserva per veure'n els detalls.</div>
+        <div id="history-detail" class="history-detail">
+          <span data-i18n="history.pick">Tria una reserva per veure'n els detalls.</span>
+        </div>
       </div>
     </main>
 
     <!-- Token -->
     <main id="token-view" class="token hidden">
       <div class="history-head">
-        <button id="token-back-btn" class="ghost" type="button">← Tornar</button>
-        <h2>Sessió</h2>
+        <button id="token-back-btn" class="ghost" type="button" data-i18n="token.back">← Tornar</button>
+        <h2 data-i18n="token.title">Sessió</h2>
       </div>
 
       <div class="warning" role="alert">
-        <strong>Atenció:</strong> aquest token és com una contrasenya. Qui el tingui pot entrar al teu compte, veure les
-        teves reserves i cancel·lar-les. No el comparteixis, no l'enviïs per correu ni per xat, i no el guardis en un
-        ordinador compartit.
+        <strong data-i18n="token.warningTitle">Atenció:</strong>
+        <span data-i18n="token.warningBody"
+          >aquest token és com una contrasenya. Qui el tingui pot entrar al teu compte, veure les teves reserves i
+          cancel·lar-les. No el comparteixis, no l'enviïs per correu ni per xat, i no el guardis en un ordinador
+          compartit.</span
+        >
       </div>
 
       <section id="token-export" class="token-section">
-        <h3>Exporta</h3>
-        <button id="token-reveal-btn" class="ghost" type="button">Mostra el token</button>
+        <h3 data-i18n="token.export">Exporta</h3>
+        <button id="token-reveal-btn" class="ghost" type="button" data-i18n="token.reveal">Mostra el token</button>
         <div id="token-export-box" class="hidden">
           <textarea id="token-output" readonly rows="7" spellcheck="false" autocomplete="off"></textarea>
           <div class="row">
-            <button id="token-copy-btn" type="button">Copia</button>
-            <button id="token-hide-btn" class="ghost" type="button">Amaga</button>
+            <button id="token-copy-btn" type="button" data-i18n="token.copy">Copia</button>
+            <button id="token-hide-btn" class="ghost" type="button" data-i18n="token.hide">Amaga</button>
           </div>
         </div>
       </section>
 
       <section class="token-section">
-        <h3>Importa</h3>
-        <p class="hint">Enganxa una sessió exportada. Substituirà la sessió actual d'aquest navegador.</p>
+        <h3 data-i18n="token.import">Importa</h3>
+        <p class="hint" data-i18n="token.importHint">
+          Enganxa una sessió exportada. Substituirà la sessió actual d'aquest navegador.
+        </p>
         <textarea
           id="token-input"
           rows="5"
@@ -172,7 +205,7 @@
           autocomplete="off"
           placeholder='{"access_token": "…", "token_type": "bearer", "userId": 123}'
         ></textarea>
-        <button id="token-import-btn" type="button">Importa i entra</button>
+        <button id="token-import-btn" type="button" data-i18n="token.importSubmit">Importa i entra</button>
       </section>
 
       <p id="token-status" class="status"></p>
