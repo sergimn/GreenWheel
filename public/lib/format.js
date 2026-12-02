@@ -111,3 +111,19 @@ export function quoteMatches(quote, origin, destination) {
   const same = (/** @type {XY} */ a, /** @type {XY} */ b) => a.x === b.x && a.y === b.y;
   return same(quote.origin, origin) && same(quote.destination, destination);
 }
+
+/**
+ * The stored active booking: { id, userId }. Older versions stored only the id, with no user.
+ * @param {string | null} raw
+ * @returns {{ id: string, userId: number | string | null } | null}
+ */
+export function parseActiveBooking(raw) {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw);
+    if (v && typeof v === 'object' && v.id != null) return { id: String(v.id), userId: v.userId ?? null };
+  } catch {
+    // not JSON: an id saved by an older version
+  }
+  return { id: String(raw), userId: null };
+}
