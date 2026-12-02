@@ -76,6 +76,7 @@ const state = {
   shownTripId: null,
   /** @type {string | null} the booking whose operator note was folded when its taxi was assigned */
   noteFoldedFor: null,
+  restoredTrip: false, // the trip's points were put on screen from the booking, after a reload or a resume
   /** @type {{ prefix: string, phone: string } | null} */
   smsIdentity: null,
   /** @type {any} the Leaflet map of the booking screen */
@@ -507,6 +508,14 @@ function leaveTrip() {
   state.bookingId = null;
   state.tracking = clearTracking(state.tracking);
   state.shownTripId = null;
+  if (state.restoredTrip) {
+    // The points came from the booking, not from this page: start the next trip from a clean form.
+    state.restoredTrip = false;
+    clearPoint('origin');
+    clearPoint('destination');
+    $('[name="origin"]').value = '';
+    $('[name="destination"]').value = '';
+  }
   $('#current-trip').classList.add('hidden');
   $('#current-trip').textContent = '';
   $('#cancel-btn').classList.add('hidden');
@@ -543,7 +552,7 @@ function endTrip() {
 // Picks up tracking of this user's booking from a previous visit or sign-in.
 function resumeActiveBooking() {
   const active = parseActiveBooking(readItem(KEYS.activeBooking));
-  if (!active || state.bookingId) return;
+  if (!active || tripBusy()) return; // also while a booking is being sent: it must not be overwritten
   // A booking stored by another account stays for that account.
   if (active.userId != null && String(active.userId) !== String(state.session?.userId)) return;
   state.bookingId = active.id;
@@ -562,13 +571,18 @@ async function checkActiveBookings() {
   const userId = state.session?.userId;
   if (userId == null) return null;
   const seq = ++state.activeSeq;
+  const list = await fetchActiveBookings(userId);
+  // Dropped if a newer check started, or the user signed out or changed meanwhile.
+  if (!list || seq !== state.activeSeq || String(state.session?.userId) !== String(userId)) return null;
+  showActiveBookings(list);
+  return list;
+}
+
+/** @param {number | string} userId @returns {Promise<Booking[] | null>} null when the request failed */
+async function fetchActiveBookings(userId) {
   try {
     const raw = await api.request(`/booking/user/${encodeURIComponent(userId)}/active`);
-    // Dropped if a newer check started, or the user signed out or changed meanwhile.
-    if (seq !== state.activeSeq || String(state.session?.userId) !== String(userId)) return null;
-    const list = normalizeActiveBookings(raw).filter((b) => String(b.id) !== state.endedId);
-    showActiveBookings(list);
-    return list;
+    return normalizeActiveBookings(raw).filter((b) => String(b.id) !== state.endedId);
   } catch {
     return null; // only an offer: the next check tries again
   }
@@ -640,9 +654,10 @@ function placeBookedPoints(b) {
   // A destination that is only a city ("bcn, España") gets no marker and no route: its point is the city centre.
   const destination = b.hasExactDestination ? b.destinationPoint : null;
   /** @param {Point | null} p @param {{ lat: number, lng: number }} at */
-  const near = (p, at) => p != null && Math.abs(+p.y - at.lat) < 1e-5 && Math.abs(+p.x - at.lng) < 1e-5;
+  const near = (p, at) => p != null && Math.abs(+p.y - at.lat) < 1e-4 && Math.abs(+p.x - at.lng) < 1e-4;
   // Booked from this page: the points and route are already there.
   if (origin && near(state.origin, origin) && (!destination || near(state.destination, destination))) return;
+  state.restoredTrip = true;
   if (origin) setPoint('origin', { ...origin, address: b.originAddress });
   if (destination) {
     setPoint('destination', { ...destination, address: b.destinationAddress });
@@ -780,13 +795,16 @@ async function createBooking() {
   // Signed out, or another session imported, while the request was out.
   const sessionChanged = () => String(state.session?.userId) !== String(userId);
   // A taxi booked elsewhere (by phone, another tab or device) would make this a second one. If the check
-  // fails, the booking goes ahead: the check is a safety net, not a gate.
-  const active = await checkActiveBookings();
+  // fails, the booking goes ahead: the check is a safety net, not a gate. Its own request, so a newer
+  // periodic check can't turn its answer into "none".
+  const active = await fetchActiveBookings(userId);
   if (sessionChanged()) {
     state.bookingInFlight = false;
     return refreshEstimateButton();
   }
   if (active?.length) {
+    state.activeSeq++; // this answer is the newest
+    showActiveBookings(active);
     state.bookingInFlight = false;
     $('#booking-status').textContent = '';
     setTripLocked(false, { keepQuote: true });
@@ -1000,6 +1018,7 @@ async function importToken() {
   }
   /** @type {Session} */
   const session = { ...exportableSession(parsed), token_type: parsed.token_type || 'bearer' };
+  stopActiveChecks(); // the previous account's offers must not stay on screen
   state.session = session;
   writeJson(KEYS.session, session);
   leaveTrip(); // the previous account's booking must not keep polling
