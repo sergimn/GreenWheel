@@ -239,11 +239,15 @@ test('live booking: signing out leaves nothing of the trip for screen readers', 
   await expect(page.locator('#trip-steps')).toBeHidden();
 });
 
-test('live booking: cancelling from this page says so once, even if a poll answers first', async ({ page }) => {
+test('live booking: cancelling from this page says so once, and no poll shows it as "no taxi"', async ({ page }) => {
   let cancelled = false;
+  let polls = 0;
   let release = () => {};
   const held = new Promise((resolve) => (release = resolve));
-  await trackBooking(page, 781, () => ({ id: 781, estat: cancelled ? 6 : 1 }));
+  await trackBooking(page, 781, () => {
+    polls++;
+    return { id: 781, estat: cancelled ? 6 : 1 };
+  });
   await page.route('**/api/booking/781/cancel**', async (route) => {
     cancelled = true; // the server has cancelled it: polls now answer status 6
     await held;
@@ -254,8 +258,13 @@ test('live booking: cancelling from this page says so once, even if a poll answe
   await page.locator('#cancel-btn').click();
   await expect.poll(() => cancelled).toBe(true);
 
-  // A poll answers status 6 while the cancel is still out: it must not show "no taxi".
-  await page.clock.runFor(8000);
+  // Polls would answer status 6 now, and show "no taxi". None is sent while the cancel is out, not
+  // even when the network comes back.
+  const sent = polls;
+  await page.clock.runFor(16000);
+  await page.evaluate(() => globalThis.dispatchEvent(new Event('online')));
+  await page.waitForTimeout(300); // a poll sent anyway would arrive here
+  expect(polls).toBe(sent);
   await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
   await expect(page.locator('#booking-alert')).toHaveText('');
 
@@ -267,6 +276,40 @@ test('live booking: cancelling from this page says so once, even if a poll answe
   // Tracking has stopped: a later poll can't turn it into "no taxi".
   await page.clock.runFor(16000);
   await expect(page.locator('#booking-status')).toHaveText('Reserva cancel·lada.');
+});
+
+test('live booking: a failed cancel goes back to following the booking', async ({ page, pageErrors }) => {
+  let atDoor = false;
+  let release = () => {};
+  const held = new Promise((resolve) => (release = resolve));
+  const car = { marca: 'Toyota', matricula: '1234ABC' };
+  await trackBooking(page, 783, () => ({ id: 783, estat: atDoor ? 3 : 2, ...car }));
+  await page.route('**/api/booking/783/cancel**', async (route) => {
+    atDoor = true; // the taxi reaches the door while the cancel is out
+    await held;
+    await route.fulfill({ status: 500, json: { error: 'down' } });
+  });
+  const status = page.locator('#booking-status');
+  try {
+    await expect(status).toHaveText('Taxi assignat. Localitzant-lo… — Toyota · 1234ABC');
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.locator('#cancel-btn').click();
+    await expect.poll(() => atDoor).toBe(true);
+    await page.clock.runFor(8000);
+    await expect(status).toHaveText('Taxi assignat. Localitzant-lo… — Toyota · 1234ABC');
+
+    // The cancel fails: a poll goes out at once and shows what changed meanwhile.
+    release();
+    await expect(page.locator('#booking-error')).toContainText("No s'ha pogut cancel·lar");
+    await expect(status).toHaveText('El taxi és a la porta — Toyota · 1234ABC');
+    await expect(page.locator('#booking-alert')).toHaveText('El taxi és a la porta — Toyota · 1234ABC');
+    await expect(page.locator('#booking-freshness')).toBeHidden();
+    await expect(page.locator('#cancel-btn')).toBeVisible();
+  } finally {
+    // The browser logs the 500 response as a console error; only that one is expected here.
+    const expected = (/** @type {string} */ e) => e.includes('the server responded with a status of 500');
+    pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((e) => !expected(e)));
+  }
 });
 
 test('live booking: a cancel that answers after signing out changes nothing on screen', async ({ page }) => {

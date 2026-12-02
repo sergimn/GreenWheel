@@ -67,7 +67,7 @@ const state = {
   bookingId: null,
   /** @type {import('./lib/trip.js').Phase | null} the live booking's phase as last shown */
   phase: null,
-  cancelling: false, // PUT /booking/{id}/cancel sent, no answer yet: poll answers are dropped
+  cancelling: false, // PUT /booking/{id}/cancel sent, no answer yet: polling is stopped
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   announceTimer: undefined,
   /** @type {import('./lib/poller.js').Poller | null} follows the active booking */
@@ -728,13 +728,12 @@ function startPolling() {
   const poller = createPoller({
     fetch: async () => normalizeBooking(await api.request(`/booking/${encodeURIComponent(id)}`)),
     onResult: (b) => {
-      // The trip ended or changed while waiting, or is being cancelled from this page.
-      if (state.bookingId !== id || state.cancelling) return;
+      if (state.bookingId !== id) return; // the trip ended or changed while waiting
       showFreshness('');
       applyBooking(b);
     },
     onError: (err, { lastSuccessAt }) => {
-      if (state.bookingId !== id || state.cancelling) return;
+      if (state.bookingId !== id) return;
       const status = /** @type {any} */ (err).status;
       if (status === 403 || status === 404) {
         // This account can't read the booking, so it can't track or cancel it either.
@@ -770,8 +769,10 @@ async function cancelBooking() {
   // Signed out or switched account while the request was out. (A booking made here holds the id
   // as the API returned it, a resumed one as a string, so they are compared as strings.)
   const movedOn = () => String(state.bookingId) !== id;
-  // A poll answering meanwhile would show the cancellation as "no taxi", then this one again.
+  // No polls while the cancel is out: one answering meanwhile would show the cancellation as
+  // "no taxi", then this one again.
   state.cancelling = true;
+  stopPolling();
   try {
     await api.request(`/booking/${encodeURIComponent(id)}/cancel`, {
       method: 'PUT',
@@ -787,7 +788,11 @@ async function cancelBooking() {
     renderSteps(-1);
     setBookingStatus(t('booking.cancelled'), { urgent: true });
   } catch (err) {
-    if (!movedOn()) setError('booking-error', t('booking.cancelFailed', { error: errorText(err) }));
+    if (movedOn()) return;
+    setError('booking-error', t('booking.cancelFailed', { error: errorText(err) }));
+    // Still booked: follow it again from a fresh poll, so what changed meanwhile is shown.
+    state.cancelling = false;
+    startPolling();
   } finally {
     state.cancelling = false;
   }
