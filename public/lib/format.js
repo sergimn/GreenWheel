@@ -70,6 +70,20 @@ export function hasPlannedRoute(b) {
   return String(b.destiAddress || '').trim() !== 'Destino no facilitado';
 }
 
+// Words that name only the city or the country, not a place in it.
+const PLACE_WORDS = new Set(['bcn', 'barcelona', 'españa', 'espanya', 'spain', 'espagne', 'catalunya', 'cataluña']);
+
+// True when an address names only the city, like "bcn, España" from a phone booking: it counts as a
+// destination, but its point is the city centre, so a route to it would be made up.
+/** @param {string | null | undefined} a */
+export function isVagueAddress(a) {
+  const parts = String(a || '')
+    .split(',')
+    .map((p) => p.trim().toLowerCase())
+    .filter(Boolean);
+  return parts.every((p) => PLACE_WORDS.has(p));
+}
+
 // Parses a LINESTRING(lng lat, ...) into Leaflet [lat, lng] pairs.
 /** @param {string | null | undefined} wkt @returns {[number, number][]} */
 export function parseLineString(wkt) {

@@ -82,6 +82,18 @@ export const MESSAGES = {
     'booking.confirmCancel': 'Vols cancel·lar aquesta reserva?',
     'booking.cancelled': 'Reserva cancel·lada.',
     'booking.cancelFailed': "No s'ha pogut cancel·lar: {error}",
+    'booking.alreadyActive': "Ja tens un taxi en curs. Segueix-lo o cancel·la'l abans de demanar-ne un altre.",
+
+    // active bookings (GET /booking/user/{id}/active), also those made by phone or in another app
+    'active.ongoing': 'Tens un taxi en curs: {route} ({status})',
+    'active.follow': 'Segueix-lo',
+
+    // the booking being tracked
+    'current.title': 'Reserva {id}',
+    'current.bookedAt': 'Feta el {date}',
+    'current.noDestination': 'sense destinació',
+    'current.estimate': 'Preu estimat: {min} – {max} €',
+    'current.operatorNote': 'Nota de la central (en fer la reserva)',
 
     // waiting for a taxi, and a search that found none (see lib/search.js)
     'wait.time': 'Temps de cerca: {time}',
@@ -205,6 +217,7 @@ export const MESSAGES = {
     'detail.assigned': 'Assignada',
     'detail.finished': 'Finalitzada',
     'detail.cancelled': 'Cancel·lada',
+    'detail.operatorNote': 'Nota de la central',
 
     // index.html: session token
     'token.back': '← Tornar',

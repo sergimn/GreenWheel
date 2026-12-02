@@ -70,6 +70,45 @@ export const API = {
     matricula: '1234ABC',
     metodePagament: 0,
   },
+  // Bookings in progress, made by phone. Invented values in the shape the API sends.
+  phoneBooking: {
+    id: 501,
+    estat: 1.0,
+    dataCreacio: '2026-11-30T10:00:00.000Z',
+    dataServei: '2026-11-30T10:00:00.000Z',
+    origenAddress: 'Sagrada Família, Barcelona',
+    origenX: '2.1744',
+    origenY: '41.4036',
+    // A phone operator can type just the city: the API places it at the city centre.
+    destiAddress: 'bcn, España',
+    destiX: '2.1686',
+    destiY: '41.3874',
+    recorregutEstimat: 'LINESTRING(2.1744 41.4036, 2.1686 41.3874)',
+    importEstimatMin: 11.7,
+    importEstimatMax: 14.6,
+    observacions: 'AVISAT DE RETARD DE 15 MINUTS ',
+    tracking: null,
+  },
+  assignedBooking: {
+    id: 502,
+    estat: 2.0,
+    dataCreacio: '2026-11-30T11:00:00.000Z',
+    dataServei: '2026-11-30T11:00:00.000Z',
+    dataAssignacio: '2026-11-30T11:03:00.000Z',
+    origenAddress: 'Estació de Sants',
+    origenX: '2.1404',
+    origenY: '41.3790',
+    destiAddress: 'Plaça de les Glòries',
+    destiX: '2.1870',
+    destiY: '41.4036',
+    recorregutEstimat: 'LINESTRING(2.1404 41.3790, 2.1600 41.3900, 2.1870 41.4036)',
+    importEstimatMin: 11.65,
+    importEstimatMax: 14.55,
+    observacions: 'AVISAT DE RETARD DE 15 MINUTS',
+    marca: 'Toyota',
+    matricula: '1234ABC',
+    tracking: null,
+  },
   // A taxi on its way to a pickup at Estació de Sants. Made-up data: no real booking, person or car.
   active: {
     id: 902,
@@ -88,6 +127,12 @@ export const API = {
   },
 };
 
+/** The short entry GET /booking/user/{id}/active gives for a booking. */
+export function activeEntry(b) {
+  const { id, estat, dataServei, origenAddress, destiAddress } = b;
+  return { id, estat, dataServei, origenAddress, destiAddress, metodePagament: 0, tipusServei: 0, inmediat: true };
+}
+
 const PLACES = {
   sants: { place_id: 1, osm_type: 'node', osm_id: 1, lat: '41.3790', lon: '2.1404', display_name: 'Estació de Sants' },
   glories: {
@@ -101,6 +146,8 @@ const PLACES = {
 };
 
 export const test = base.extend({
+  // What GET /booking/user/{id}/active answers. Set it with test.use({ activeBookings: [...] }).
+  activeBookings: [[], { option: true }],
   // Requests to the taxi API that the tests did not expect, so a test can assert there were none.
   // eslint-disable-next-line no-empty-pattern -- Playwright fixtures must destructure their first argument
   unexpected: async ({}, use) => {
@@ -113,7 +160,7 @@ export const test = base.extend({
     page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
     await use(errors);
   },
-  page: async ({ page, unexpected }, use) => {
+  page: async ({ page, unexpected, activeBookings }, use) => {
     await page.route('**/*', async (route) => {
       const url = new URL(route.request().url());
       if (url.host === 'greenwheel.test') {
@@ -144,7 +191,12 @@ export const test = base.extend({
           return route.fulfill({ json: API.history });
         }
         if (method === 'GET' && path === `/booking/${API.detail.id}`) return route.fulfill({ json: API.detail });
-        if (method === 'GET' && path === `/booking/${API.active.id}`) return route.fulfill({ json: API.active });
+        if (method === 'GET' && path === `/booking/user/${SESSION.userId}/active`) {
+          return route.fulfill({ json: activeBookings });
+        }
+        for (const b of [API.active, API.phoneBooking, API.assignedBooking]) {
+          if (method === 'GET' && path === `/booking/${b.id}`) return route.fulfill({ json: b });
+        }
         if (method === 'GET' && path === `/users/${SESSION.userId}`) return route.fulfill({ json: { id: 42 } });
         unexpected.push(`${method} ${path}`);
         return route.fulfill({ status: 500, json: { error: 'not mocked in e2e/fixtures.js' } });
@@ -170,6 +222,12 @@ export async function resumeBooking(page, id) {
     },
     [id, SESSION.userId],
   );
+}
+
+/** Starts the page signed in and tracking a booking stored by an earlier visit. */
+export async function signInTracking(page, id) {
+  await signIn(page);
+  await resumeBooking(page, id);
 }
 
 export { expect };

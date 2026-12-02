@@ -304,6 +304,54 @@ button.primary {
   font-size: 0.85rem;
 }
 
+/* Bookings in progress that this page is not following yet, e.g. made by phone */
+.active-bookings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.active-booking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 0.9rem;
+}
+.active-booking span {
+  flex: 1;
+}
+
+/* The booking being tracked, rebuilt from the API after a reload */
+.current-trip {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 0.9rem;
+}
+.current-trip p {
+  margin: 0 0 4px;
+}
+.current-trip .current-title {
+  font-weight: 600;
+}
+.operator-note {
+  margin-top: 6px;
+}
+.operator-note summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.operator-note p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}
+
 .error {
   color: var(--error);
   font-size: 0.9rem;

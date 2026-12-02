@@ -12,6 +12,7 @@ import {
   formatEuros,
   formatPrice,
   hasPlannedRoute,
+  isVagueAddress,
   nominatimSearchUrl,
   parseActiveBooking,
   parseLineString,
@@ -64,6 +65,19 @@ test('hasPlannedRoute: false when the passenger gave no destination', () => {
 
 test('hasPlannedRoute: true for a real destination address', () => {
   assert.equal(hasPlannedRoute({ destiAddress: 'Estació de Sants, Barcelona' }), true);
+});
+
+test('isVagueAddress: an address that is only the city or country', () => {
+  for (const a of ['bcn, España', 'Barcelona', 'Barcelona, Catalunya, Espanya', ' BCN ', '', null]) {
+    assert.equal(isVagueAddress(a), true, String(a));
+  }
+  for (const a of [
+    'Plaça de les Glòries, Barcelona',
+    'Estació de Sants',
+    'Estació de Sants, Plaça dels Països Catalans, Barcelona, Espanya',
+  ]) {
+    assert.equal(isVagueAddress(a), false, a);
+  }
 });
 
 test('escapeHtml: escapes the characters that matter in HTML', () => {
