@@ -76,7 +76,7 @@ export const API = {
     estat: 1.0,
     dataCreacio: '2026-11-30T10:00:00.000Z',
     dataServei: '2026-11-30T10:00:00.000Z',
-    origenAddress: 'Carrer de Mallorca, 401, Barcelona',
+    origenAddress: 'Sagrada Família, Barcelona',
     origenX: '2.1744',
     origenY: '41.4036',
     // A phone operator can type just the city: the API places it at the city centre.

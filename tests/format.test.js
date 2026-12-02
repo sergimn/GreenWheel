@@ -71,7 +71,7 @@ test('isVagueAddress: an address that is only the city or country', () => {
   for (const a of [
     'Plaça de les Glòries, Barcelona',
     'Estació de Sants',
-    'Carrer de Mallorca, 401, Barcelona, Espanya',
+    'Estació de Sants, Plaça dels Països Catalans, Barcelona, Espanya',
   ]) {
     assert.equal(isVagueAddress(a), false, a);
   }

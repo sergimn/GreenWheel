@@ -352,13 +352,13 @@ test.describe('a taxi booked by phone', () => {
     await signIn(page);
     await page.goto('/');
     const offer = page.locator('#active-bookings .active-booking');
-    await expect(offer).toContainText('Tens un taxi en curs: Carrer de Mallorca, 401, Barcelona → bcn, España');
+    await expect(offer).toContainText('Tens un taxi en curs: Sagrada Família, Barcelona → bcn, España');
     await offer.getByRole('button', { name: 'Segueix-lo' }).click();
 
     await expect(page.locator('#active-bookings')).toBeHidden();
     const trip = page.locator('#current-trip');
     await expect(trip).toContainText(`Reserva ${API.phoneBooking.id}`);
-    await expect(trip).toContainText('Carrer de Mallorca, 401, Barcelona → bcn, España');
+    await expect(trip).toContainText('Sagrada Família, Barcelona → bcn, España');
     await expect(trip).toContainText('Preu estimat: 11.7 – 14.6 €');
     // No taxi yet: the note is open, as written.
     const note = trip.locator('details.operator-note');
@@ -366,7 +366,7 @@ test.describe('a taxi booked by phone', () => {
     await expect(note.locator('summary')).toHaveText('Nota de la central (en fer la reserva)');
     await expect(note.locator('p')).toHaveText('AVISAT DE RETARD DE 15 MINUTS');
     await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
-    await expect(page.locator('[name="origin"]')).toHaveValue('Carrer de Mallorca, 401, Barcelona');
+    await expect(page.locator('[name="origin"]')).toHaveValue('Sagrada Família, Barcelona');
     // "bcn, España" is the city centre: an origin marker, but no destination marker and no route.
     await expect(page.locator('#map .leaflet-marker-icon')).toHaveCount(1);
     await expect(page.locator('#map .leaflet-overlay-pane path')).toHaveCount(0);

@@ -161,6 +161,13 @@ test('normalizeBooking: a destination that is only the city is a destination, bu
   assert.equal(b.hasExactDestination, false);
 });
 
+test('normalizeBooking: 0,0 coordinates are no point', () => {
+  assert.equal(normalizeBooking({ origenX: '0', origenY: '0' }).pickup, null);
+  assert.equal(normalizeBooking({ destiAddress: 'Glòries', destiX: '0', destiY: '0' }).dropoff, null);
+  // Only both at zero: the prime meridian and the equator are real places.
+  assert.deepEqual(normalizeBooking({ origenX: '0', origenY: '41.4' }).pickup, [41.4, 0]);
+});
+
 test('normalizeBooking: the dropoff is [lat, lng] like the pickup, and null without a destination', () => {
   assert.deepEqual(
     normalizeBooking({ destiAddress: 'Glòries', destiX: '2.1870', destiY: '41.4036' }).dropoff,
@@ -201,7 +208,7 @@ test('normalizeActiveBookings: reads the plain list the API sends, without ended
       id: 11,
       estat: 1.0,
       dataServei: '2026-11-30T10:00:00.000Z',
-      origenAddress: 'Carrer de Mallorca, 401, Barcelona',
+      origenAddress: 'Sagrada Família, Barcelona',
       destiAddress: 'Destino no facilitado',
       metodePagament: 0,
       tipusServei: 0,

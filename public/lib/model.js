@@ -124,13 +124,14 @@ function statusCode(v) {
   return Number.isFinite(n) ? n : null;
 }
 
-// The API sends coordinates as strings, x = longitude and y = latitude.
+// The API sends coordinates as strings, x = longitude and y = latitude. 0,0 (in the sea off Africa)
+// means the point was never set, e.g. a phone booking the operator didn't place on the map.
 /** @param {any} x @param {any} y @returns {[number, number] | null} */
 function latLng(x, y) {
   if (x == null || y == null || x === '' || y === '') return null;
   const lat = Number(y);
   const lng = Number(x);
-  return Number.isFinite(lat) && Number.isFinite(lng) ? [lat, lng] : null;
+  return Number.isFinite(lat) && Number.isFinite(lng) && (lat || lng) ? [lat, lng] : null;
 }
 
 /** @param {any} raw @returns {Booking} */
