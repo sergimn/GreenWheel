@@ -744,7 +744,7 @@ async function loadBookingDetail(id) {
       ['detail.cancelled', formatDate(b.cancelledAt, locale)],
     ];
     const shown = rows.filter(([, v]) => v !== '' && v != null);
-    const legend = t(b.plannedRoute ? 'history.legendBoth' : 'history.legendGps');
+    const legend = t(b.hasDestination ? 'history.legendBoth' : 'history.legendGps');
     box.innerHTML =
       `<dl class="details">${shown.map(([k, v]) => `<dt>${escapeHtml(t(k))}</dt><dd>${escapeHtml(v)}</dd>`).join('')}</dl>` +
       `<p class="hint trip-legend">${escapeHtml(legend)}</p>` +

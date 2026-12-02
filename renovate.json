@@ -19,6 +19,11 @@
       "matchDepTypes": ["packageManager"],
       "matchPackageNames": ["npm"],
       "enabled": false
+    },
+    {
+      "description": "The leaflet devDependency only feeds the smoke tests the same file index.html loads from unpkg, with an SRI hash. Renovate can't update that URL and hash, so bump all three by hand together.",
+      "matchPackageNames": ["leaflet"],
+      "enabled": false
     }
   ]
 }

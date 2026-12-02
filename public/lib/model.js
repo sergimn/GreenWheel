@@ -66,6 +66,7 @@ export const TAXI_PROFILE_ID = 0;
  * @property {I18nText | null} serviceName
  * @property {string | null} originAddress
  * @property {string | null} destinationAddress
+ * @property {boolean} hasDestination  false when the passenger gave no destination
  * @property {string | null} plannedRoute  WKT, or null when the passenger gave no destination
  * @property {string | null} tracking  WKT of the real GPS trail
  * @property {{ min: number | string, max: number | string } | null} estimatedPrice
@@ -120,6 +121,7 @@ export function normalizeBooking(raw) {
     serviceName: b.tipusServeiI18n || null,
     originAddress: b.origenAddress || null,
     destinationAddress: b.destiAddress || null,
+    hasDestination: hasPlannedRoute(b),
     plannedRoute: hasPlannedRoute(b) ? b.recorregutEstimat || null : null,
     tracking: b.tracking || null,
     estimatedPrice: b.importEstimatMin != null ? { min: b.importEstimatMin, max: b.importEstimatMax } : null,

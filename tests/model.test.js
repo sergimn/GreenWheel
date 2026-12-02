@@ -93,6 +93,7 @@ test('normalizeBooking: renames the API fields', () => {
     serviceName: { ca: 'Taxi', es: 'Taxi' },
     originAddress: 'Sants',
     destinationAddress: 'Glòries',
+    hasDestination: true,
     plannedRoute: 'LINESTRING(2 41, 3 42)',
     tracking: 'LINESTRING(2 41, 2.5 41.5)',
     estimatedPrice: { min: 10, max: 12 },
@@ -118,6 +119,7 @@ test('normalizeBooking: status is read from "status" first, then "estat"', () =>
 
 test('normalizeBooking: no planned route when the passenger gave no destination', () => {
   const b = normalizeBooking({ ...rawBooking, destiAddress: 'Destino no facilitado' });
+  assert.equal(b.hasDestination, false);
   assert.equal(b.plannedRoute, null);
 });
 
