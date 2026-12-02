@@ -649,12 +649,29 @@ test.describe('after a reload', () => {
   });
 });
 
+// The trip chooseTrip() picks, as the API sends it back in a booking: public places only.
+const SANTS_TO_GLORIES = {
+  origenAddress: 'Estació de Sants',
+  origenX: '2.1404',
+  origenY: '41.3790',
+  destiAddress: 'Plaça de les Glòries',
+  destiX: '2.1870',
+  destiY: '41.4036',
+};
+
 test('booking: the search timer runs, and a search with no taxi offers to book again', async ({ page }) => {
   const start = new Date('2026-12-02T16:00:00Z');
   await page.clock.install({ time: start });
   await signIn(page);
   // Invented booking: no names, phones or real coordinates.
-  const booking = { id: 7001, estat: 1, dataCreacio: start.toISOString(), import: 0, dataAssignacio: null };
+  const booking = {
+    id: 7001,
+    estat: 1,
+    dataCreacio: start.toISOString(),
+    import: 0,
+    dataAssignacio: null,
+    ...SANTS_TO_GLORIES,
+  };
   const posts = [];
   await page.route('**/api/booking', (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
@@ -756,4 +773,56 @@ test('live booking: after a card payment, the search time starts when the search
   await page.clock.runFor(8000);
   await expect(page.locator('#wait-time')).toHaveText(/Temps de cerca: 0:1\d/);
   await expect(page.locator('#wait-hint')).toHaveText(/Normalment triga/);
+});
+
+test('booking: following another booking after a no-taxi clears that result and its prices', async ({ page }) => {
+  await page.clock.install();
+  await signIn(page);
+  const mine = { id: 7002, estat: 1, import: 0, dataAssignacio: null, ...SANTS_TO_GLORIES };
+  // A phone booking without coordinates, as some arrive.
+  const phone = { id: 7003, estat: 1, origenAddress: 'Estació de Sants', destiAddress: 'Destino no facilitado' };
+  let active = [];
+  await page.route(`**/api/booking/user/${SESSION.userId}/active`, (route) => route.fulfill({ json: active }));
+  await page.route('**/api/booking', (route) =>
+    route.request().method() === 'POST' ? route.fulfill({ json: { serviceId: mine.id } }) : route.fallback(),
+  );
+  await page.route(`**/api/booking/${mine.id}`, (route) => route.fulfill({ json: mine }));
+  await page.route(`**/api/booking/${phone.id}`, (route) => route.fulfill({ json: phone }));
+  await page.goto('/');
+  await chooseTrip(page);
+  await page.locator('.service').click();
+  await page.getByRole('button', { name: 'Reserva', exact: true }).click();
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+
+  mine.estat = 6;
+  active = [activeEntry(phone)];
+  await page.clock.runFor(8000);
+  await expect(page.locator('#no-taxi')).toBeVisible();
+  await expect(page.locator('.service.selected')).toBeVisible();
+  await page.locator('#active-bookings .active-booking').getByRole('button', { name: 'Segueix-lo' }).click();
+
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+  await expect(page.locator('#no-taxi')).toBeHidden();
+  await expect(page.locator('.service')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Torna-ho a provar' })).toHaveCount(0);
+});
+
+test('live booking: a cancel sent from another tab is not shown as no taxi here', async ({ page }) => {
+  let estat = 1;
+  await trackBooking(page, 793, () => ({ id: 793, estat, dataAssignacio: null, import: 0 }));
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+  // What the other tab's cancel writes, and the storage event this tab gets for it.
+  await page.evaluate(
+    (record) => {
+      const value = JSON.stringify(record);
+      const page = globalThis;
+      page.localStorage.setItem('gw-active-booking', value);
+      page.dispatchEvent(new page.StorageEvent('storage', { key: 'gw-active-booking', newValue: value }));
+    },
+    { id: '793', userId: SESSION.userId, cancelRequested: true },
+  );
+  estat = 6;
+  await page.clock.runFor(8000);
+  await expect(page.locator('#booking-status')).toHaveText('Reserva cancel·lada.');
+  await expect(page.locator('#no-taxi')).toBeHidden();
 });

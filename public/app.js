@@ -684,9 +684,17 @@ function endTrip({ keepTrail = false } = {}) {
 // Picks up tracking of this user's booking from a previous visit or sign-in.
 function resumeActiveBooking() {
   const active = parseActiveBooking(readItem(KEYS.activeBooking));
+  // Another tab sent (or saw refused) a cancel for the booking this page follows: so a status 6
+  // after it is that cancel, not a no-taxi.
+  if (active && state.bookingId != null && active.id === String(state.bookingId)) {
+    state.cancelRequested = active.cancelRequested;
+  }
   if (!active || tripBusy()) return; // also while a booking is being sent: it must not be overwritten
   // A booking stored by another account stays for that account.
   if (active.userId != null && String(active.userId) !== String(state.session?.userId)) return;
+  // The last trip's no-taxi result and its re-estimate (also one still in flight) are not this booking's.
+  hideNoTaxi();
+  resetQuote();
   state.bookingId = active.id;
   state.cancelRequested = active.cancelRequested; // a cancel sent before a reload, its answer unseen
   setTripLocked(true);
@@ -942,6 +950,7 @@ async function getEstimate() {
     if (state.retryServiceId != null) chooseRetryService(state.retryServiceId);
   } catch (err) {
     if (seq !== state.estimateSeq) return;
+    state.retryServiceId = null; // a later Veure preus is an ordinary estimate
     $('#services').textContent = '';
     setError('booking-error', t('estimate.failed', { error: errorText(err) }));
   } finally {
@@ -1028,7 +1037,6 @@ async function createBooking() {
     return setError('booking-error', t('booking.addressPending'));
   }
   // Lock before sending, so the trip can't change and a second booking can't start meanwhile.
-  hideNoTaxi();
   const serviceId = state.selectedService.id;
   state.bookingInFlight = true;
   closeTripSummary();
@@ -1047,6 +1055,7 @@ async function createBooking() {
     return refreshEstimateButton();
   }
   if (active?.length) {
+    // Not booked: a no-taxi result on screen stays, with its Torna-ho a provar.
     state.activeSeq++; // this answer is the newest
     showActiveBookings(active);
     state.bookingInFlight = false;
@@ -1056,6 +1065,7 @@ async function createBooking() {
     $('#book-btn').disabled = false;
     return setError('booking-error', t('booking.alreadyActive'));
   }
+  hideNoTaxi(); // a new booking goes out: the last one's result no longer applies
   try {
     const res = await api.request('/booking', { method: 'POST', body });
     state.bookingInFlight = false;
@@ -1075,6 +1085,7 @@ async function createBooking() {
     if (sessionChanged()) return refreshEstimateButton();
     setBookingStatus('', { silent: true });
     setTripLocked(false, { keepQuote: true });
+    setBookLabel('trip.book'); // the no-taxi result it retried is gone
     $('#book-btn').classList.remove('hidden');
     $('#book-btn').disabled = false;
     const data = /** @type {any} */ (err).data;
