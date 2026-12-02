@@ -23,11 +23,24 @@
           <option value="es">Español</option>
           <option value="en">English</option>
         </select>
+        <button
+          id="alerts-btn"
+          class="ghost hidden"
+          type="button"
+          aria-pressed="false"
+          data-i18n="top.alerts"
+          title="Rep un avís quan s'assigni el taxi, quan sigui a la porta o si no se'n troba cap"
+          data-i18n-title="alerts.offTitle"
+        >
+          Avisos
+        </button>
         <button id="token-btn" class="ghost hidden" data-i18n="top.session">Sessió</button>
         <button id="history-btn" class="ghost hidden" data-i18n="top.history">Historial</button>
         <button id="logout-btn" class="ghost hidden" data-i18n="top.logout">Sortir</button>
       </div>
     </header>
+    <!-- Answers a press of Avisos. Always present, so screen readers announce what is written into it. -->
+    <p id="alerts-note" class="alerts-note" role="status"></p>
 
     <!-- Login -->
     <section id="login-view" class="panel hidden">
@@ -170,6 +183,19 @@
         <p id="payment-link" class="status hidden"></p>
         <button id="cancel-btn" class="ghost hidden" data-i18n="trip.cancel">Cancel·la la reserva</button>
         <p id="booking-error" class="error hidden"></p>
+
+        <section id="trip-summary" class="trip-summary hidden" aria-labelledby="trip-summary-title">
+          <h2 id="trip-summary-title" data-i18n="summary.title">Viatge acabat</h2>
+          <p class="summary-price"></p>
+          <p class="summary-estimate"></p>
+          <ul class="summary-facts"></ul>
+          <div class="row">
+            <button id="summary-history-btn" class="ghost" type="button" data-i18n="summary.history">
+              Veure-la a l'historial
+            </button>
+            <button id="summary-close-btn" class="ghost" type="button" data-i18n="summary.close">Tanca</button>
+          </div>
+        </section>
       </aside>
     </main>
 
