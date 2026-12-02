@@ -23,4 +23,5 @@ Code in `public/lib/` has no DOM access. New logic that can live there should, w
 - Types: JSDoc in `public/`, checked by `npm run typecheck`. Globals from `<script>` tags (`L`, `window.GW_CONFIG`) are declared in `types/globals.d.ts`.
 - Tests: unit tests in `tests/` for `public/lib/`. The Playwright smoke tests in `e2e/` answer every outside request in `e2e/fixtures.js`, and fail if the taxi API gets a request they don't mock, so nothing reaches the real service.
 - Leaflet is pinned three times: the unpkg URL and SRI hash in `index.html`, and the `leaflet` devDependency the smoke tests serve. Update all three together.
+- README screenshot: `docs/screenshot.jpg`, made by `npm run screenshot` (`docs/screenshot.shot.js`). It reuses the smoke-test mocks with richer trip data and loads only the real OpenStreetMap tiles. Run it again when the booking screen changes visibly.
 - Before pushing: `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:e2e`.

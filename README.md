@@ -2,6 +2,8 @@
 
 An alternative web frontend for the Taxi Ecològic booking API. It is a static site with no backend of its own: the browser calls the taxi API, OpenStreetMap and Nominatim directly.
 
+![Green Wheel booking screen: a trip from Sants to the Sagrada Família on the map, with three taxi services and their prices](docs/screenshot.jpg)
+
 ## Setup
 
 ```bash
