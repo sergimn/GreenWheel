@@ -3,6 +3,10 @@ name: PR preview comment
 on:
   pull_request:
     types: [opened, reopened, synchronize]
+    # Only PRs that change the website get a preview. GitHub matches these paths against
+    # every file the PR changes, so later pushes to such a PR still refresh the link.
+    paths:
+      - 'public/**'
 
 permissions:
   contents: read
