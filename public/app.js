@@ -732,7 +732,9 @@ function hideNoTaxi() {
 
 async function getEstimate() {
   if (!state.origin || !state.destination || tripBusy()) return;
-  closeTripSummary(); // a new trip: the last one's trail would get in the way
+  // A new trip: the last one's trail would get in the way. Not for the re-estimate after a
+  // no-taxi, which has no summary and would lose its "Cap taxi" page title.
+  if (state.retryServiceId == null) closeTripSummary();
   resetQuote();
   const seq = state.estimateSeq;
   const { origin, destination } = state;
@@ -789,7 +791,8 @@ function chooseRetryService(id) {
   state.retryServiceId = null; // once: a later Veure preus is an ordinary estimate
   if (i < 0 || !el) {
     $('#no-taxi').append(' ', t('noTaxi.serviceGone'));
-    announce(t('noTaxi.serviceGone'), false);
+    // Read out with the no-taxi result it extends, as announce() replaces what was there.
+    announce(`${$('#booking-status').textContent}. ${$('#no-taxi').textContent}`, true);
     return;
   }
   selectService(state.services[i], el);

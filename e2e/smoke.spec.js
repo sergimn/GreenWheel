@@ -595,6 +595,7 @@ test('booking: the search timer runs, and a search with no taxi offers to book a
 
   // The same trip, newly priced, with the same service chosen: one tap books it again.
   await expect(page.locator('.service.selected')).toContainText('Taxi Eco');
+  await expect(page).toHaveTitle('Cap taxi · Green Wheel');
   const retry = page.getByRole('button', { name: 'Torna-ho a provar' });
   await expect(retry).toBeEnabled();
   // A language change keeps the label (the other languages fall back to Catalan).
