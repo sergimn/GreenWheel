@@ -111,6 +111,7 @@ const state = {
   pickup: null,
   /** @type {HTMLButtonElement | null} the map's "Centra el taxi" button */
   centerBtn: null,
+  approachDistance: '', // "A uns 100 m" while approaching, else empty
   /** @type {any} the Leaflet map in the history detail */
   tripMap: null,
   /** @type {{ origin: Point, destination: Point } | null} the points the shown prices were asked for */
@@ -826,13 +827,18 @@ function showVehicle(b, phase = null) {
   state.centerBtn?.classList.toggle('hidden', !state.tracking.car);
   // Until the taxi has a position the headline says it's being located; the distance only matters
   // until it's at the door, and once it's arriving the headline says so.
-  const parts =
-    phase === PHASE.APPROACHING
-      ? [approachText(trail, b.pickup, locale), positionAgeText(state.positionSeen, now)]
-      : phase === PHASE.ARRIVING
-        ? [positionAgeText(state.positionSeen, now)]
-        : [];
-  line.textContent = parts.filter(Boolean).join(' · ');
+  state.approachDistance = phase === PHASE.APPROACHING ? approachText(trail, b.pickup, locale) : '';
+  writeApproachLine(now);
+}
+
+// The line under the car card: distance to the pickup and the age of the position, while approaching.
+/** @param {number} now */
+function writeApproachLine(now) {
+  const line = $('#approach-status');
+  const shown = state.phase === PHASE.APPROACHING || state.phase === PHASE.ARRIVING;
+  line.textContent = shown
+    ? [state.approachDistance, positionAgeText(state.positionSeen, now)].filter(Boolean).join(' · ')
+    : '';
   line.classList.toggle('hidden', !line.textContent);
 }
 
@@ -840,13 +846,7 @@ function showVehicle(b, phase = null) {
 function refreshPositionAge() {
   const now = Date.now();
   setTaxiStale(state.tracking, isPositionStale(state.positionSeen, now));
-  const line = $('#approach-status');
-  const age = positionAgeText(state.positionSeen, now);
-  if (!age || line.classList.contains('hidden')) return;
-  // The age is always the last part of the line.
-  const parts = line.textContent.split(' · ');
-  parts[parts.length - 1] = age;
-  line.textContent = parts.join(' · ');
+  writeApproachLine(now);
 }
 
 function stopPolling() {

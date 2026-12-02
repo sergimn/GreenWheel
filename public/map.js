@@ -67,8 +67,8 @@ function moveMap(move) {
   }
 }
 
-// Keys Leaflet's keyboard handler pans or zooms with. Its pans fire no dragstart.
-const MAP_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', '+', '-', '=', '_'];
+// Keys Leaflet's keyboard handler pans with. Its pans fire no dragstart (its zooms fire zoomstart).
+const PAN_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 
 /**
  * Calls onUserMove when the user drags, zooms or pans the map with the keyboard, not when this
@@ -82,7 +82,8 @@ export function watchUserMoves(map, onUserMove) {
   map.on('dragstart', handler);
   map.on('zoomstart', handler);
   map.getContainer().addEventListener('keydown', (/** @type {KeyboardEvent} */ e) => {
-    if (MAP_KEYS.includes(e.key)) handler();
+    // Like Leaflet, ignore keys pressed with a modifier.
+    if (!e.altKey && !e.ctrlKey && !e.metaKey && PAN_KEYS.includes(e.key)) handler();
   });
 }
 
