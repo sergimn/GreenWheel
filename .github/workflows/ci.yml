@@ -22,11 +22,14 @@ jobs:
         with:
           persist-credentials: false
       # .node-version names a Node.js the runner image doesn't have, so setup-node would download it and copy
-      # it into the tool cache on every run (10-40 s on ubuntu-slim). Restoring that tool cache folder
+      # it into the tool cache on every run (up to 45 s on ubuntu-slim). Restoring that tool cache folder
       # first lets setup-node find it there.
       - name: Read the Node.js version
         id: node
-        run: echo "version=$(cat .node-version)" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(cat .node-version)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.tool_cache }}/node/${{ steps.node.outputs.version }}
@@ -61,11 +64,14 @@ jobs:
         with:
           persist-credentials: false
       # .node-version names a Node.js the runner image doesn't have, so setup-node would download it and copy
-      # it into the tool cache on every run (10-40 s on ubuntu-slim). Restoring that tool cache folder
+      # it into the tool cache on every run (up to 45 s on ubuntu-slim). Restoring that tool cache folder
       # first lets setup-node find it there.
       - name: Read the Node.js version
         id: node
-        run: echo "version=$(cat .node-version)" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(cat .node-version)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.tool_cache }}/node/${{ steps.node.outputs.version }}
@@ -81,7 +87,9 @@ jobs:
       - name: Read the Playwright version and the runner image
         id: playwright
         run: |
-          echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+          version=$(node -p 'require("playwright-core/package.json").version')
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -97,7 +105,16 @@ jobs:
           debs="$HOME/.cache/playwright-debs"
           mkdir -p "$debs/partial"
           sudo apt-get update
-          packages=$(npx playwright install-deps --dry-run chromium | sed -n 's/^  //p')
+          # --dry-run lists the missing packages and exits with 1 when there are any. Anything else, or
+          # neither of its two messages, is an error, and must not quietly skip the install.
+          status=0
+          report=$(npx playwright install-deps --dry-run chromium 2>&1) || status=$?
+          if [ "$status" -gt 1 ] || ! grep -qE '^(Missing system dependencies|All system dependencies are installed)' <<< "$report"; then
+            echo "$report"
+            echo "::error::playwright install-deps --dry-run failed"
+            exit 1
+          fi
+          packages=$(sed -n 's/^  //p' <<< "$report")
           if [ -n "$packages" ]; then
             # shellcheck disable=SC2086 # one package per word
             sudo NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
