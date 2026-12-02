@@ -112,6 +112,8 @@ const state = {
   /** @type {HTMLButtonElement | null} the map's "Centra el taxi" button */
   centerBtn: null,
   approachDistance: '', // "A uns 100 m" while approaching, else empty
+  /** @type {ReturnType<typeof setInterval> | null} ages the taxi's position between polls */
+  ageTimer: null,
   /** @type {any} the Leaflet map in the history detail */
   tripMap: null,
   /** @type {{ origin: Point, destination: Point } | null} the points the shown prices were asked for */
@@ -784,7 +786,6 @@ function startPolling() {
       }
       if (lastSuccessAt == null) showFreshness(t('booking.statusFailed', { error: errorText(err) }));
       else showFreshness((now) => t('booking.updatedAgo', { age: ageText(now - lastSuccessAt) }));
-      refreshPositionAge(); // the last known position keeps getting older meanwhile
     },
   });
   state.poller = poller;
@@ -810,6 +811,8 @@ function showVehicle(b, phase = null) {
   if (!b) {
     line.classList.add('hidden');
     state.centerBtn?.classList.add('hidden');
+    if (state.ageTimer) clearInterval(state.ageTimer);
+    state.ageTimer = null;
     return;
   }
   const locale = getLocale();
@@ -829,6 +832,8 @@ function showVehicle(b, phase = null) {
   // until it's at the door, and once it's arriving the headline says so.
   state.approachDistance = phase === PHASE.APPROACHING ? approachText(trail, b.pickup, locale) : '';
   writeApproachLine(now);
+  // Polls back off when they fail, and the position keeps getting older meanwhile.
+  if (!state.ageTimer) state.ageTimer = setInterval(refreshPositionAge, 5000);
 }
 
 // The line under the car card: distance to the pickup and the age of the position, while approaching.
@@ -842,7 +847,7 @@ function writeApproachLine(now) {
   line.classList.toggle('hidden', !line.textContent);
 }
 
-// When a poll fails, the taxi on screen is the last one seen: age it and dim it as time passes.
+// Between polls, and while they fail, the taxi on screen is the last one seen: age it and dim it.
 function refreshPositionAge() {
   const now = Date.now();
   setTaxiStale(state.tracking, isPositionStale(state.positionSeen, now));
