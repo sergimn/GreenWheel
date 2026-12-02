@@ -346,9 +346,12 @@ function setPoint(kind, { lat, lng, address }) {
     // Use the new coordinates straight away, so nothing can be priced or booked for the old ones.
     const p = marker.getLatLng();
     setPoint(kind, { lat: p.lat, lng: p.lng, address: null });
+    state[kind].addressPending = true; // Reserva waits for the street address
     const token = state.pickSeq[kind];
     const moved = await reverseGeocode(p.lat, p.lng);
-    if (!moved || token !== state.pickSeq[kind]) return;
+    if (token !== state.pickSeq[kind] || tripBusy()) return;
+    state[kind].addressPending = false;
+    if (!moved) return; // keep the coordinates as the address, as for a map click
     state[kind].address = moved; // same point, so the prices still apply
     document.querySelector(`[name="${kind}"]`).value = moved;
   });
@@ -556,7 +559,22 @@ function leaveTrip() {
   clearTripMarkers();
   $('#cancel-btn').classList.add('hidden');
   $('#booking-status').textContent = '';
+  showPaymentLink(null);
   setTripLocked(false);
+}
+
+// The 3DS2 link has its own line, so status updates from polling don't remove it.
+function showPaymentLink(url) {
+  const box = $('#payment-link');
+  box.textContent = '';
+  box.classList.toggle('hidden', !url);
+  if (!url) return;
+  const a = document.createElement('a');
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.textContent = 'obre la pàgina de pagament 3DS2';
+  box.append('Cal confirmar el pagament: ', a);
 }
 
 // The trip is over: forget it and free the form for a new one. The last status line stays.
@@ -686,30 +704,30 @@ async function createBooking() {
     passatgeTelf: null,
     fixat: false,
   };
+  if (state.origin.addressPending || state.destination.addressPending) {
+    return setError('booking-error', "Encara estem buscant l'adreça. Torna-ho a provar en un moment.");
+  }
   // Lock before sending, so the trip can't change and a second booking can't start meanwhile.
   state.bookingInFlight = true;
   setTripLocked(true);
   $('#booking-status').textContent = 'Enviant la reserva…';
+  const userId = state.session.userId;
+  // Signed out, or another session imported, while the request was out.
+  const sessionChanged = () => String(state.session?.userId) !== String(userId);
   try {
     const res = await apiFetch('/booking', { method: 'POST', body });
     state.bookingInFlight = false;
+    saveActiveBooking(res.serviceId, userId); // resumed on that user's next sign-in if they left meanwhile
+    if (sessionChanged()) return refreshEstimateButton();
     state.bookingId = res.serviceId;
-    saveActiveBooking(res.serviceId, state.session.userId);
-    if (res.payment3ds2 && res.url3ds2) {
-      const a = document.createElement('a');
-      a.href = res.url3ds2;
-      a.target = '_blank';
-      a.rel = 'noopener';
-      a.textContent = 'obre la pàgina de pagament 3DS2';
-      $('#booking-status').textContent = 'Cal confirmar el pagament: ';
-      $('#booking-status').appendChild(a);
-    } else {
-      $('#booking-status').textContent = `Reserva creada (${res.serviceId}).`;
-    }
+    setTripLocked(true);
+    $('#booking-status').textContent = `Reserva creada (${res.serviceId}).`;
+    if (res.payment3ds2 && res.url3ds2) showPaymentLink(res.url3ds2);
     startPolling(); // also after 3DS2, so a failed or abandoned payment (status 55) frees the form
     $('#cancel-btn').classList.remove('hidden');
   } catch (err) {
     state.bookingInFlight = false;
+    if (sessionChanged()) return refreshEstimateButton();
     $('#booking-status').textContent = '';
     setTripLocked(false, { keepQuote: true });
     $('#book-btn').classList.remove('hidden');
