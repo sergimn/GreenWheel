@@ -97,7 +97,7 @@ jobs:
         id: cached-debs
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         continue-on-error: true
-        run: sudo NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-download ~/.cache/playwright-debs/*.deb
+        run: sudo NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-download ~/.cache/playwright-debs/*.deb
       - name: Install Chromium's system libraries with apt
         if: steps.cached-debs.outcome != 'success'
         run: |
