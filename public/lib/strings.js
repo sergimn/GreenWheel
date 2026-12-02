@@ -50,6 +50,7 @@ export const MESSAGES = {
     'map.pickDestination': 'Fes clic al mapa per triar la destinació. Esc per cancel·lar.',
     'map.tripLocked': 'Tens una reserva en curs. Cancel·la-la o espera que acabi per demanar-ne una altra.',
     'map.taxi': 'Taxi',
+    'map.centerTaxi': 'Centra el taxi',
     'map.start': 'Inici',
     'map.end': 'Final',
     'search.searching': 'Cercant…',
@@ -112,6 +113,14 @@ export const MESSAGES = {
     'summary.booking': 'Reserva {id}',
     'summary.history': "Veure-la a l'historial",
     'summary.close': 'Tanca',
+    // the assigned car and its approach (approach.js)
+    'vehicle.title': 'El teu taxi',
+    'vehicle.assignedAt': 'Assignat a les {time}',
+    'vehicle.assignedAfter': '{wait} després de reservar',
+    'approach.distance': 'A uns {distance}',
+    'approach.age': 'Posició de fa ~{age}',
+    'approach.ageAtLeast': 'Posició de fa {age} o més',
+    'approach.ageNow': 'Posició actualitzada ara',
 
     // booking statuses (codes from the API, see STATUS in model.js)
     'status.0': 'Pendent',

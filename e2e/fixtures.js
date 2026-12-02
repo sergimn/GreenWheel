@@ -70,6 +70,22 @@ export const API = {
     matricula: '1234ABC',
     metodePagament: 0,
   },
+  // A taxi on its way to a pickup at Estació de Sants. Made-up data: no real booking, person or car.
+  active: {
+    id: 902,
+    estat: 2,
+    dataCreacio: '2026-12-01T09:00:00Z',
+    dataServei: '2026-12-01T09:00:00Z',
+    dataAssignacio: '2026-12-01T09:02:41Z',
+    origenAddress: 'Estació de Sants',
+    origenX: '2.1404',
+    origenY: '41.379',
+    destiAddress: 'Plaça de les Glòries',
+    marca: 'Marca Model',
+    matricula: '1234BCD',
+    // The first point twice, as the API sends it, then a point about 110 m from the pickup.
+    tracking: 'LINESTRING(2.1420 41.3810, 2.1420 41.3810, 2.1404 41.3800)',
+  },
 };
 
 const PLACES = {
@@ -128,6 +144,7 @@ export const test = base.extend({
           return route.fulfill({ json: API.history });
         }
         if (method === 'GET' && path === `/booking/${API.detail.id}`) return route.fulfill({ json: API.detail });
+        if (method === 'GET' && path === `/booking/${API.active.id}`) return route.fulfill({ json: API.active });
         if (method === 'GET' && path === `/users/${SESSION.userId}`) return route.fulfill({ json: { id: 42 } });
         unexpected.push(`${method} ${path}`);
         return route.fulfill({ status: 500, json: { error: 'not mocked in e2e/fixtures.js' } });
@@ -143,6 +160,16 @@ export async function signIn(page) {
   await page.addInitScript((session) => {
     localStorage.setItem('gw-session', JSON.stringify(session));
   }, SESSION);
+}
+
+/** Starts the page with a booking in progress, as if it had been made here earlier. */
+export async function resumeBooking(page, id) {
+  await page.addInitScript(
+    ([bookingId, userId]) => {
+      localStorage.setItem('gw-active-booking', JSON.stringify({ id: String(bookingId), userId }));
+    },
+    [id, SESSION.userId],
+  );
 }
 
 export { expect };

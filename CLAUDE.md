@@ -14,6 +14,7 @@ Static frontend for the Taxi Ecològic booking API: plain ES modules in `public/
 - `public/lib/trip.js`: a live booking as the passenger sees it: phases (searching, approaching, at the door…), the stepper and the headline
 - `public/lib/alerts.js`: which phase changes alert, the page title per phase, the Avisos button's state. Alerts are opt-in only: the permission prompt appears only when the Avisos button is pressed, never on load or at Reserva
 - `public/lib/summary.js`: the summary shown when a trip finishes
+- `public/lib/approach.js`: the assigned car and its approach: plate, assignment time, distance to the pickup, how old the taxi's position is
 - `public/lib/geo.js`: geometry helpers for tracking (distance between points)
 - `public/lib/storage.js`: `localStorage`, failing quietly when it is blocked
 - `public/lib/format.js`: formatting and parsing helpers

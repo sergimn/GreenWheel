@@ -301,6 +301,61 @@ button.primary {
   font-size: 24px;
   line-height: 28px;
   text-align: center;
+  transition: opacity 0.3s;
+}
+/* No new position for a while: the taxi is probably not exactly there any more. */
+.car-icon.stale {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+
+.vehicle-card {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.vehicle-card h3 {
+  margin: 0 0 4px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.vehicle-card p {
+  margin: 2px 0;
+}
+.vehicle-card .plate {
+  font-family: ui-monospace, monospace;
+  font-size: 1.6rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.vehicle-card .make {
+  font-size: 1rem;
+}
+/* At the door the plate is what the passenger looks for. */
+.vehicle-card.at-door {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+.vehicle-card.at-door .plate {
+  font-size: 2.2rem;
+}
+
+.approach {
+  color: var(--fg);
+}
+
+.map-center-btn {
+  padding: 6px 10px;
+  font-size: 0.9rem;
+  background: var(--panel);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+  cursor: pointer;
 }
 
 .top-actions {

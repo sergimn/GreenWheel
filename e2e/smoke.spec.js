@@ -1,4 +1,4 @@
-import { API, expect, SESSION, signIn, test } from './fixtures.js';
+import { API, expect, resumeBooking, SESSION, signIn, test } from './fixtures.js';
 
 /* global window, document -- the callbacks passed to addInitScript and evaluate run in the page */
 
@@ -488,4 +488,60 @@ test('alerts: blocked in the browser, pressing Avisos says so on the page', asyn
   await expect(page.locator('#alerts-note')).toContainText('El navegador bloqueja els avisos');
   await expect(page.getByRole('button', { name: 'Avisos' })).toHaveAttribute('aria-pressed', 'false');
   expect(await page.evaluate(() => window.__alerts.requests)).toBe(0);
+});
+
+test('signed in: an assigned taxi shows its car and how far it is', async ({ page }) => {
+  await signIn(page);
+  await resumeBooking(page, API.active.id);
+  await page.goto('/');
+  const card = page.getByRole('region', { name: 'El teu taxi' });
+  await expect(card.locator('.plate')).toHaveText('1234 BCD');
+  await expect(card).toContainText('Marca Model');
+  await expect(card).toContainText('2 min 41 s després de reservar');
+  await expect(page.locator('#booking-status')).toHaveText('El taxi és de camí — Marca Model · 1234BCD');
+  // Seen for the first time on this page, so the position's age is a lower bound.
+  await expect(page.locator('#approach-status')).toHaveText(/^A uns 100 m · Posició de fa 10 s o més$/);
+  await expect(page.locator('.car-icon')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Centra el taxi' })).toBeVisible();
+});
+
+test('live booking: the map follows the taxi until the user moves it, and dims an old position', async ({ page }) => {
+  let live = { ...API.active };
+  await page.clock.install();
+  await signIn(page);
+  await resumeBooking(page, live.id);
+  let failing = false;
+  await page.route(`**/api/booking/${live.id}`, (route) =>
+    failing ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: live }),
+  );
+  await page.goto('/');
+  const line = page.locator('#approach-status');
+  await expect(line).toHaveText('A uns 100 m · Posició de fa 10 s o més');
+  const taxiInView = async () => {
+    const car = await page.locator('.car-icon').boundingBox();
+    const map = await page.locator('#map').boundingBox();
+    return Boolean(car && map && car.x >= map.x && car.x + car.width <= map.x + map.width && car.y >= map.y);
+  };
+  expect(await taxiInView()).toBe(true);
+
+  // The user drags the map away; a new point doesn't pull it back.
+  const map = page.locator('#map');
+  const box = await map.boundingBox();
+  await page.mouse.move(box.x + 200, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 200 + 1500, box.y + 200, { steps: 10 });
+  await page.mouse.up();
+  live = { ...live, tracking: `${live.tracking.slice(0, -1)}, 2.1410 41.3797)` };
+  await page.clock.runFor(8000);
+  await expect(line).toHaveText('A uns 100 m · Posició actualitzada ara');
+  expect(await taxiInView()).toBe(false);
+
+  await page.getByRole('button', { name: 'Centra el taxi' }).click();
+  expect(await taxiInView()).toBe(true);
+
+  // The API stops answering for 90 s: the last position keeps ageing and the taxi is dimmed.
+  failing = true;
+  await page.clock.runFor(96_000);
+  await expect(line).toHaveText('A uns 100 m · Posició de fa ~2 min');
+  await expect(page.locator('.car-icon')).toHaveClass(/stale/);
 });
