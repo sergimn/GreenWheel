@@ -16,7 +16,6 @@
     "format:check": "prettier --check .",
     "test": "node --test",
     "test:e2e": "playwright test",
-    "screenshot": "playwright test -c playwright.screenshot.config.js",
     "prepare": "husky"
   },
   "lint-staged": {
