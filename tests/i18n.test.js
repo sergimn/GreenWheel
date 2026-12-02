@@ -1,7 +1,7 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { FALLBACK_LOCALE, paymentLabel, setLocale, statusLabel, t } from '../public/lib/i18n.js';
+import { ageText, FALLBACK_LOCALE, paymentLabel, setLocale, statusLabel, t } from '../public/lib/i18n.js';
 import { STATUS } from '../public/lib/model.js';
 import { MESSAGES } from '../public/lib/strings.js';
 
@@ -70,4 +70,12 @@ test('index.html: every marked text exists in strings.js and matches the Catalan
     checked++;
   }
   assert.ok(checked > 30, `only ${checked} texts were checked`);
+});
+
+test('ageText: seconds under a minute, then whole minutes', () => {
+  assert.equal(ageText(12_400), '12 s');
+  assert.equal(ageText(59_400), '59 s');
+  assert.equal(ageText(60_000), '1 min');
+  assert.equal(ageText(150_000), '2 min');
+  assert.equal(ageText(-500), '0 s');
 });

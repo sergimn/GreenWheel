@@ -10,6 +10,7 @@ Static frontend for the Taxi Ecològic booking API: plain ES modules in `public/
 - `public/lib/api.js`: OAuth and requests to the taxi API, with token refresh
 - `public/lib/model.js`: the API's responses turned into clearly named objects, status and payment codes
 - `public/lib/booking.js`: the estimate and booking requests
+- `public/lib/poller.js`: polling on chained timeouts, with late replies dropped and backoff on errors
 - `public/lib/trip.js`: a live booking as the passenger sees it: phases (searching, approaching, at the door…), the stepper and the headline
 - `public/lib/geo.js`: geometry helpers for tracking (distance between points)
 - `public/lib/storage.js`: `localStorage`, failing quietly when it is blocked

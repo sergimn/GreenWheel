@@ -113,6 +113,14 @@ export function normalizeEstimate(raw) {
 /** @param {any} v */
 const positive = (v) => (+v > 0 ? v : null);
 
+// Status codes come as numbers (1, 1.0, 0.5); a numeric string is read as its number, anything
+// else as no status, so every comparison with STATUS sees the same type.
+/** @param {any} v @returns {number | null} */
+function statusCode(v) {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  return Number.isFinite(n) ? n : null;
+}
+
 // The API sends coordinates as strings, x = longitude and y = latitude.
 /** @param {any} x @param {any} y @returns {[number, number] | null} */
 function latLng(x, y) {
@@ -128,7 +136,7 @@ export function normalizeBooking(raw) {
   return {
     id: b.id,
     // The status comes as "status" in some responses and "estat" in others.
-    status: b.status ?? b.estat ?? null,
+    status: statusCode(b.status ?? b.estat),
     date: b.dataServei || null,
     serviceName: b.tipusServeiI18n || null,
     originAddress: b.origenAddress || null,

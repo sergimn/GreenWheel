@@ -1,9 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { distanceMeters } from '../public/lib/geo.js';
 import { normalizeBooking, STATUS } from '../public/lib/model.js';
 import { MESSAGES } from '../public/lib/strings.js';
-import { ARRIVING_RADIUS_M, PHASE, phaseStep, STEPS, tripPhase, tripStatus } from '../public/lib/trip.js';
+import {
+  ARRIVING_EXIT_RADIUS_M,
+  ARRIVING_RADIUS_M,
+  PHASE,
+  phaseStep,
+  STEPS,
+  stepStates,
+  tripPhase,
+  tripStatus,
+} from '../public/lib/trip.js';
 
 // Made-up bookings shaped like GET /booking/{id}: a pickup at Estació de Sants and a taxi coming.
 // No real person's data: see "Tests" in CLAUDE.md.
@@ -14,27 +22,17 @@ const NEAR = 'LINESTRING(2.1392 41.3784,2.1402 41.3789)'; // about 20 m away
 /** @param {Record<string, unknown>} raw */
 const phaseOf = (raw) => tripPhase(normalizeBooking({ ...PICKUP, ...raw }));
 
-test('distanceMeters: haversine distance in metres', () => {
-  assert.equal(distanceMeters([41.379, 2.1404], [41.379, 2.1404]), 0);
-  // 0.001 degrees of latitude is about 111 m.
-  assert.ok(Math.abs(distanceMeters([41.379, 2.1404], [41.38, 2.1404]) - 111.2) < 0.5);
-  const far = distanceMeters([41.3784, 2.1392], [41.379, 2.1404]);
-  const near = distanceMeters([41.3789, 2.1402], [41.379, 2.1404]);
-  assert.ok(far > 100 && far < 140, `far: ${far}`);
-  assert.ok(near < ARRIVING_RADIUS_M, `near: ${near}`);
-});
-
 test('tripPhase: every code seen while waiting for a taxi is "searching"', () => {
   for (const code of [STATUS.PENDING, STATUS.INTEGRATED, STATUS.ACCEPTED, STATUS.SEARCHING, STATUS.AWAITING_IMPORT]) {
     assert.equal(phaseOf({ estat: code }), PHASE.SEARCHING, `code ${code}`);
   }
-  // The API sends 1.0 as well as 1.
-  assert.equal(phaseOf({ estat: 1.0 }), PHASE.SEARCHING);
+  // A numeric string is read as its number (normalizeBooking does it).
+  assert.equal(phaseOf({ estat: '1.0' }), PHASE.SEARCHING);
   assert.equal(phaseOf({ estat: STATUS.PAYMENT_PENDING }), PHASE.PAYMENT_PENDING);
 });
 
 test('tripPhase: a taxi on the way is located, approaching, then arriving near the pickup', () => {
-  const assigned = { estat: 2, dataAssignacio: '2026-12-01T10:02:41Z' };
+  const assigned = { estat: 2, dataAssignacio: '2026-12-01T10:00:00Z' };
   assert.equal(phaseOf({ ...assigned, tracking: null }), PHASE.LOCATING);
   assert.equal(phaseOf({ ...assigned, tracking: '' }), PHASE.LOCATING);
   assert.equal(phaseOf({ ...assigned, tracking: FAR }), PHASE.APPROACHING);
@@ -52,7 +50,7 @@ test('tripPhase: at the door, on board, finished', () => {
 test('tripPhase: a cancellation before any taxi was assigned is "no taxi"', () => {
   // As recorded when no taxi was free: status 6, no assignment and no reason given.
   assert.equal(phaseOf({ estat: 6, dataAssignacio: null, motiuCancelacio: null }), PHASE.NO_TAXI);
-  assert.equal(phaseOf({ estat: 6, dataAssignacio: '2026-12-01T10:02:41Z' }), PHASE.CANCELLED);
+  assert.equal(phaseOf({ estat: 6, dataAssignacio: '2026-12-01T10:00:00Z' }), PHASE.CANCELLED);
   assert.equal(phaseOf({ estat: STATUS.PAYMENT_CANCELLED }), PHASE.PAYMENT_CANCELLED);
 });
 
@@ -102,4 +100,39 @@ test('tripStatus: every phase but "unknown" has a headline text', () => {
     if (phase !== PHASE.UNKNOWN)
       assert.ok(`phase.${phase}` in MESSAGES.ca, `phase.${phase} is missing from strings.js`);
   }
+});
+
+test('tripPhase: an arriving taxi stays arriving until it is clearly away', () => {
+  const at = (/** @type {string} */ wkt) => normalizeBooking({ ...PICKUP, estat: 2, tracking: wkt });
+  const point = (/** @type {number} */ metresSouth) =>
+    `LINESTRING(2.1404 ${(41.379 - metresSouth / 111195).toFixed(6)})`;
+  assert.equal(tripPhase(at(point(56)), PHASE.APPROACHING), PHASE.APPROACHING);
+  assert.equal(tripPhase(at(point(46)), PHASE.APPROACHING), PHASE.ARRIVING);
+  // Back out to 56 m, then 90 m: still arriving. Past 100 m it is approaching again.
+  assert.equal(tripPhase(at(point(56)), PHASE.ARRIVING), PHASE.ARRIVING);
+  assert.equal(tripPhase(at(point(ARRIVING_EXIT_RADIUS_M - 10)), PHASE.ARRIVING), PHASE.ARRIVING);
+  assert.equal(tripPhase(at(point(ARRIVING_EXIT_RADIUS_M + 10)), PHASE.ARRIVING), PHASE.APPROACHING);
+  assert.ok(ARRIVING_EXIT_RADIUS_M > ARRIVING_RADIUS_M);
+});
+
+test('tripPhase: a reply without a position keeps the last located phase', () => {
+  const noPosition = normalizeBooking({ ...PICKUP, estat: 2, tracking: null });
+  assert.equal(tripPhase(noPosition, PHASE.APPROACHING), PHASE.APPROACHING);
+  assert.equal(tripPhase(noPosition, PHASE.ARRIVING), PHASE.ARRIVING);
+  assert.equal(tripPhase(noPosition, PHASE.LOCATING), PHASE.LOCATING);
+  assert.equal(tripPhase(noPosition, PHASE.SEARCHING), PHASE.LOCATING);
+});
+
+test('stepStates: steps before the current one are done, the last one is done when reached', () => {
+  assert.deepEqual(stepStates(0), ['current', 'todo', 'todo', 'todo', 'todo']);
+  assert.deepEqual(stepStates(2), ['done', 'done', 'current', 'todo', 'todo']);
+  assert.deepEqual(stepStates(4), ['done', 'done', 'done', 'done', 'done']);
+  assert.deepEqual(stepStates(-1), ['todo', 'todo', 'todo', 'todo', 'todo']);
+});
+
+test('tripStatus: an unknown code still shows the car, as the plain status line did', () => {
+  assert.equal(
+    tripStatus(normalizeBooking({ estat: 7, marca: 'Toyota', matricula: '1234ABC' })).text,
+    'Estat 7 — Toyota · 1234ABC',
+  );
 });

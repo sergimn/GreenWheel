@@ -21,11 +21,20 @@ import {
   resolveLocale,
   shortAddress,
 } from './lib/format.js';
-import { getLocale, paymentLabel, setLocale as setI18nLocale, statusLabel, t, translatePage } from './lib/i18n.js';
+import {
+  ageText,
+  getLocale,
+  paymentLabel,
+  setLocale as setI18nLocale,
+  statusLabel,
+  t,
+  translatePage,
+} from './lib/i18n.js';
 import { isFinalStatus, normalizeBooking, normalizeEstimate, normalizeHistory, pickText } from './lib/model.js';
+import { createPoller } from './lib/poller.js';
 import { formatElapsed, searchDuration, searchHintKey, searchSeconds } from './lib/search.js';
 import { KEYS, readItem, readJson, removeItem, writeItem, writeJson } from './lib/storage.js';
-import { PHASE, phaseStep, tripStatus } from './lib/trip.js';
+import { PHASE, phaseStep, stepStates, tripStatus } from './lib/trip.js';
 import { addOsmTiles, BARCELONA, clearTracking, drawRoute, drawTracking, drawTripMap, noTracking } from './map.js';
 import { setSignedIn, showView } from './views.js';
 
@@ -38,7 +47,8 @@ import { setSignedIn, showView } from './views.js';
 
 const CFG = window.GW_CONFIG || {};
 const CLIENT_ID = CFG.clientId || 'app';
-const POLL_INTERVAL_MS = 8000;
+// Screen-reader announcements are emptied after this, so an old one is never read again later.
+const ANNOUNCE_CLEAR_MS = 5000;
 
 const state = {
   /** @type {Session | null} */
@@ -57,8 +67,15 @@ const state = {
   selectedService: null,
   /** @type {string | number | null} */
   bookingId: null,
-  /** @type {ReturnType<typeof setInterval> | null} */
-  pollTimer: null,
+  /** @type {import('./lib/trip.js').Phase | null} the live booking's phase as last shown */
+  phase: null,
+  cancelling: false, // PUT /booking/{id}/cancel sent, no answer yet: poll answers are dropped
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  announceTimer: undefined,
+  /** @type {import('./lib/poller.js').Poller | null} follows the active booking */
+  poller: null,
+  /** @type {ReturnType<typeof setInterval> | null} keeps "Actualitzat fa …" current */
+  freshnessTimer: null,
   /** @type {{ prefix: string, phone: string } | null} */
   smsIdentity: null,
   /** @type {any} the Leaflet map of the booking screen */
@@ -492,10 +509,12 @@ function leaveTrip({ keepStatus = false } = {}) {
   hideNoTaxi();
   state.bookingId = null;
   state.cancelRequested = false;
+  state.phase = null;
   state.tracking = clearTracking(state.tracking);
   $('#cancel-btn').classList.add('hidden');
   if (!keepStatus) {
     setBookingStatus('', { silent: true });
+    announce('', false);
     renderSteps(-1);
   }
   showPaymentLink(null);
@@ -510,12 +529,21 @@ function setBookingStatus(text, { urgent = false, silent = false } = {}) {
   const line = $('#booking-status');
   if (line.textContent === text) return;
   line.textContent = text;
-  if (silent) return;
+  announce(silent ? '' : text, urgent);
+}
+
+// Puts text in one of the two live regions and empties both soon after. Empty text just empties
+// them, so nothing from a trip that ended (or another account's) can be read out later.
+/** @param {string} text @param {boolean} urgent */
+function announce(text, urgent) {
+  clearTimeout(state.announceTimer);
   const polite = $('#booking-announce');
   const assertive = $('#booking-alert');
   polite.textContent = '';
   assertive.textContent = '';
-  if (text) (urgent ? assertive : polite).textContent = text;
+  if (!text) return;
+  (urgent ? assertive : polite).textContent = text;
+  state.announceTimer = setTimeout(() => announce('', false), ANNOUNCE_CLEAR_MS);
 }
 
 // The stepper under the headline: done steps, the current one, hidden when it doesn't apply.
@@ -523,11 +551,10 @@ function setBookingStatus(text, { urgent = false, silent = false } = {}) {
 function renderSteps(current) {
   const list = $('#trip-steps');
   list.classList.toggle('hidden', current < 0);
+  const states = stepStates(current);
   list.querySelectorAll('li').forEach((/** @type {HTMLElement} */ li, /** @type {number} */ i) => {
-    // The last step done means the trip is over: it is shown as done, not as current.
-    const done = i < current || (i === current && i === list.children.length - 1);
-    li.classList.toggle('done', done);
-    if (i === current && !done) li.setAttribute('aria-current', 'step');
+    li.classList.toggle('done', states.at(i) === 'done');
+    if (states.at(i) === 'current') li.setAttribute('aria-current', 'step');
     else li.removeAttribute('aria-current');
   });
 }
@@ -617,7 +644,7 @@ function showNoTaxi(b) {
   $('#no-taxi').textContent = note;
   $('#no-taxi').classList.remove('hidden');
   // Screen readers hear the details with the headline, in the one alert.
-  $('#booking-alert').textContent = `${$('#booking-status').textContent}. ${note}`;
+  announce(`${$('#booking-status').textContent}. ${note}`, true);
   if (state.retryServiceId != null && state.origin && state.destination) getEstimate();
 }
 
@@ -766,7 +793,8 @@ async function createBooking() {
 // Shows one reading of the live booking: headline, steps and the taxi on the map.
 /** @param {import('./lib/model.js').Booking} b */
 function applyBooking(b) {
-  const { phase, text, urgent } = tripStatus(b);
+  const { phase, text, urgent } = tripStatus(b, state.phase);
+  state.phase = phase;
   // Our own cancel normally ends the trip itself; this catches one whose answer was lost, which
   // would otherwise look like no taxi was found.
   const ownCancel = phase === PHASE.NO_TAXI && state.cancelRequested;
@@ -783,17 +811,35 @@ function applyBooking(b) {
   }
 }
 
+// How fresh the shown status is. Hidden while polls work; after an error the last good status
+// stays and this line says how old it is, counting up every second until a poll works again.
+/** @param {string | ((now: number) => string)} text */
+function showFreshness(text) {
+  if (state.freshnessTimer) clearInterval(state.freshnessTimer);
+  state.freshnessTimer = null;
+  const el = $('#booking-freshness');
+  const write = () => {
+    el.textContent = typeof text === 'function' ? text(Date.now()) : text;
+  };
+  write();
+  el.classList.toggle('hidden', !text);
+  if (typeof text === 'function') state.freshnessTimer = setInterval(write, 1000);
+}
+
 function startPolling() {
   stopPolling();
-  const tick = async () => {
-    const id = state.bookingId;
-    if (!id) return;
-    try {
-      const b = normalizeBooking(await api.request(`/booking/${encodeURIComponent(id)}`));
-      if (state.bookingId !== id) return; // the trip ended or changed while waiting
+  const id = state.bookingId;
+  if (!id) return;
+  const poller = createPoller({
+    fetch: async () => normalizeBooking(await api.request(`/booking/${encodeURIComponent(id)}`)),
+    onResult: (b) => {
+      // The trip ended or changed while waiting, or is being cancelled from this page.
+      if (state.bookingId !== id || state.cancelling) return;
+      showFreshness('');
       applyBooking(b);
-    } catch (err) {
-      if (state.bookingId !== id) return;
+    },
+    onError: (err, { lastSuccessAt }) => {
+      if (state.bookingId !== id || state.cancelling) return;
       const status = /** @type {any} */ (err).status;
       if (status === 403 || status === 404) {
         // This account can't read the booking, so it can't track or cancel it either.
@@ -802,38 +848,58 @@ function startPolling() {
         endTrip();
         return;
       }
-      setBookingStatus(t('booking.statusFailed', { error: errorText(err) }));
-    }
-  };
-  tick();
-  state.pollTimer = setInterval(tick, POLL_INTERVAL_MS);
+      if (lastSuccessAt == null) showFreshness(t('booking.statusFailed', { error: errorText(err) }));
+      else showFreshness((now) => t('booking.updatedAgo', { age: ageText(now - lastSuccessAt) }));
+    },
+  });
+  state.poller = poller;
+  poller.start();
 }
 
 function stopPolling() {
-  if (state.pollTimer) clearInterval(state.pollTimer);
-  state.pollTimer = null;
+  state.poller?.stop();
+  state.poller = null;
+  showFreshness('');
+}
+
+// A tab coming back, a page restored from the back/forward cache or a network that returns may
+// have missed changes: ask at once instead of waiting for the next poll.
+function pollIfVisible() {
+  if (document.visibilityState === 'visible') state.poller?.pollNow();
 }
 
 async function cancelBooking() {
-  if (!state.bookingId) return;
+  if (!state.bookingId || state.cancelling) return;
   if (!confirm(t('booking.confirmCancel'))) return;
-  // Set before the PUT, in case its answer is lost, and stored, in case the page reloads meanwhile.
+  const id = String(state.bookingId);
+  // Signed out or switched account while the request was out. (A booking made here holds the id
+  // as the API returned it, a resumed one as a string, so they are compared as strings.)
+  const movedOn = () => String(state.bookingId) !== id;
+  // A poll answering meanwhile would show the cancellation as "no taxi", then this one again.
+  state.cancelling = true;
+  // Also kept after the PUT, in case its answer is lost, and stored, in case the page reloads meanwhile.
   state.cancelRequested = true;
   const stored = parseActiveBooking(readItem(KEYS.activeBooking));
-  if (stored && stored.id === String(state.bookingId))
-    writeJson(KEYS.activeBooking, { ...stored, cancelRequested: true });
+  if (stored && stored.id === id) writeJson(KEYS.activeBooking, { ...stored, cancelRequested: true });
   try {
-    await api.request(`/booking/${encodeURIComponent(state.bookingId)}/cancel`, {
+    await api.request(`/booking/${encodeURIComponent(id)}/cancel`, {
       method: 'PUT',
       body: {},
       query: { clientId: CLIENT_ID },
     });
+    if (movedOn()) {
+      // Forget the booking, and leave the screen to whoever is using it now.
+      if (parseActiveBooking(readItem(KEYS.activeBooking))?.id === id) removeItem(KEYS.activeBooking);
+      return;
+    }
     endTrip();
     renderSteps(-1);
     setBookingStatus(t('booking.cancelled'), { urgent: true });
   } catch (err) {
     // cancelRequested stays set: the cancel may have gone through with only its answer lost.
-    setError('booking-error', t('booking.cancelFailed', { error: errorText(err) }));
+    if (!movedOn()) setError('booking-error', t('booking.cancelFailed', { error: errorText(err) }));
+  } finally {
+    state.cancelling = false;
   }
 }
 
@@ -1049,6 +1115,9 @@ function init() {
   $('#estimate-btn').addEventListener('click', getEstimate);
   $('#book-btn').addEventListener('click', createBooking);
   $('#cancel-btn').addEventListener('click', cancelBooking);
+  document.addEventListener('visibilitychange', pollIfVisible);
+  window.addEventListener('pageshow', (e) => e.persisted && pollIfVisible());
+  window.addEventListener('online', pollIfVisible);
 
   const saved = readJson(KEYS.session);
   if (saved?.access_token) {
