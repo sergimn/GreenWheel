@@ -1,5 +1,7 @@
 import { API, expect, SESSION, signIn, test } from './fixtures.js';
 
+/* global window, document -- the callbacks passed to addInitScript and evaluate run in the page */
+
 test.afterEach(({ pageErrors, unexpected }) => {
   expect(pageErrors, 'console errors').toEqual([]);
   expect(unexpected, 'taxi API requests without a mock').toEqual([]);
@@ -58,7 +60,7 @@ test('signed in: the history lists past trips and shows their details', async ({
   await row.click();
   const detail = page.locator('#history-detail');
   await expect(detail).toContainText(`Reserva${API.detail.id}`);
-  await expect(detail).toContainText('Preu final12.40 €');
+  await expect(detail).toContainText('Preu final12,40 €');
   await expect(detail).toContainText('VehicleToyota · 1234ABC');
   await expect(detail).toContainText('PagamentEfectiu');
   await expect(page.locator('#trip-map .leaflet-overlay-pane path')).toHaveCount(4); // 2 lines, start and end;
@@ -333,4 +335,135 @@ test('live booking: a cancel that answers after signing out changes nothing on s
   await expect.poll(() => page.evaluate(() => globalThis.localStorage.getItem('gw-active-booking'))).toBe(null);
   await expect(page.locator('#booking-status')).toHaveText('');
   await expect(page.locator('#booking-alert')).toHaveText('');
+});
+
+// A stand-in for the browser's Notification API that records every permission request and alert.
+async function stubNotifications(page, permission = 'default') {
+  await page.addInitScript((initial) => {
+    window.__alerts = { requests: 0, shown: [] };
+    class FakeNotification {
+      static permission = initial;
+      static async requestPermission() {
+        window.__alerts.requests++;
+        FakeNotification.permission = 'granted';
+        return 'granted';
+      }
+      constructor(title) {
+        window.__alerts.shown.push(title);
+      }
+    }
+    window.Notification = FakeNotification;
+  }, permission);
+}
+
+test('alerts: opt-in only, from the Avisos button, never asked on load', async ({ page }) => {
+  await stubNotifications(page);
+  await signIn(page);
+  await page.goto('/');
+  const btn = page.getByRole('button', { name: 'Avisos' });
+  await expect(btn).toBeVisible();
+  await expect(btn).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => window.__alerts.requests)).toBe(0);
+
+  await btn.click();
+  await expect(btn).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => window.__alerts.requests)).toBe(1);
+
+  await btn.click();
+  await expect(btn).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => window.__alerts.requests)).toBe(1);
+});
+
+test('alerts: signed out, there is no Avisos button', async ({ page }) => {
+  await stubNotifications(page);
+  await page.goto('/');
+  await expect(page.locator('#login-view')).toBeVisible();
+  await expect(page.locator('#alerts-btn')).toBeHidden();
+});
+
+test('live booking: the tab title follows the trip, and a hidden tab gets alerts only when turned on', async ({
+  page,
+}) => {
+  const id = 779;
+  let live = { id, estat: 1 };
+  await page.clock.install();
+  await stubNotifications(page, 'granted');
+  await signIn(page);
+  await page.addInitScript(
+    (active) => {
+      localStorage.setItem('gw-active-booking', JSON.stringify(active));
+      localStorage.setItem('gw-alerts', 'on');
+      Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' });
+    },
+    { id: String(id), userId: SESSION.userId },
+  );
+  await page.route(`**/api/booking/${id}`, (route) => route.fulfill({ json: live }));
+  await page.goto('/');
+  await expect(page).toHaveTitle('Cercant taxi · Green Wheel');
+
+  live = { id, estat: 2, dataAssignacio: '2026-12-01T10:02:41Z' };
+  await page.clock.runFor(8000);
+  await expect(page).toHaveTitle('Taxi assignat · Green Wheel');
+  live = { ...live, estat: 3 };
+  await page.clock.runFor(8000);
+  await expect(page).toHaveTitle('A la porta · Green Wheel');
+  expect(await page.evaluate(() => window.__alerts.shown)).toEqual(['Taxi assignat', 'El taxi és a la porta']);
+  expect(await page.evaluate(() => window.__alerts.requests)).toBe(0);
+});
+
+test('live booking: a finished trip shows its summary and keeps the trail', async ({ page }) => {
+  const id = 780;
+  let live = { id, estat: 4, tracking: 'LINESTRING(2.1404 41.3790, 2.1600 41.3900)' };
+  await page.clock.install();
+  await signIn(page);
+  await page.addInitScript(
+    (active) => {
+      localStorage.setItem('gw-active-booking', JSON.stringify(active));
+    },
+    { id: String(id), userId: SESSION.userId },
+  );
+  await page.route(`**/api/booking/${id}`, (route) => route.fulfill({ json: live }));
+  await page.goto('/');
+  await expect(page.locator('#booking-status')).not.toBeEmpty();
+
+  live = {
+    ...live,
+    estat: 5,
+    import: 12.95,
+    importEstimatMin: 11.7,
+    importEstimatMax: 14.6,
+    metodePagament: 0,
+    realDistance: '4.1',
+    realDuration: '00:18:49',
+    tracking: 'LINESTRING(2.1404 41.3790, 2.1600 41.3900, 2.1870 41.4036)',
+  };
+  await page.clock.runFor(8000);
+  const summary = page.getByRole('region', { name: 'Viatge acabat' });
+  await expect(summary).toBeVisible();
+  await expect(summary).toContainText('Preu final 12,95 €');
+  await expect(summary).toContainText("dins l'estimació 11,70 – 14,60 €");
+  await expect(summary).toContainText('En efectiu al taxista');
+  await expect(summary).toContainText('4,10 km');
+  await expect(summary).toContainText('19 min des que el taxi va arribar');
+  await expect(summary).toContainText(`Reserva ${id}`);
+  await expect(page).toHaveTitle('Viatge acabat · Green Wheel');
+  await expect(page.locator('#map .leaflet-overlay-pane path')).toHaveCount(1); // the trail stays
+
+  await summary.getByRole('button', { name: 'Tanca' }).click();
+  await expect(summary).toBeHidden();
+  await expect(page.locator('[name="origin"]')).toBeFocused();
+  await expect(page.locator('#map .leaflet-overlay-pane path')).toHaveCount(0);
+  await expect(page).toHaveTitle('Green Wheel · Taxi');
+});
+
+test('alerts: blocked in the browser, pressing Avisos says so on the page', async ({ page }) => {
+  await stubNotifications(page, 'denied');
+  await signIn(page);
+  await page.goto('/');
+  await expect(page.locator('#alerts-note')).toBeEmpty();
+  await page.locator('#history-btn').click(); // the note shows on every screen, not only booking
+  await page.getByRole('button', { name: 'Avisos' }).click();
+  await expect(page.locator('#alerts-note')).toContainText('El navegador bloqueja els avisos');
+  await expect(page.getByRole('button', { name: 'Avisos' })).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => window.__alerts.requests)).toBe(0);
 });

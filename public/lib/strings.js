@@ -82,6 +82,37 @@ export const MESSAGES = {
     'booking.cancelled': 'Reserva cancel·lada.',
     'booking.cancelFailed': "No s'ha pogut cancel·lar: {error}",
 
+    // alerts (Avisos button in the top bar; page title per trip phase)
+    'top.alerts': 'Avisos',
+    'alerts.offTitle': "Rep un avís quan s'assigni el taxi, quan sigui a la porta o si no se'n troba cap",
+    'alerts.onTitle': 'Avisos activats. Prem per desactivar-los',
+    'alerts.blockedTitle':
+      "El navegador bloqueja els avisos d'aquesta pàgina. Pots permetre'ls a la configuració del navegador.",
+    'alerts.unsupportedTitle': 'Aquest navegador no permet avisos',
+    'alert.assigned': 'Taxi assignat',
+    'alert.atDoor': 'El taxi és a la porta',
+    'alert.noTaxi': "No s'ha assignat cap taxi",
+    'title.searching': 'Cercant taxi',
+    'title.locating': 'Taxi assignat',
+    'title.approaching': 'Taxi en camí',
+    'title.arriving': 'Taxi arribant',
+    'title.atDoor': 'A la porta',
+    'title.onBoard': 'A bord',
+    'title.finished': 'Viatge acabat',
+    'title.noTaxi': 'Cap taxi',
+
+    // trip summary, when a trip finishes
+    'summary.title': 'Viatge acabat',
+    'summary.price': 'Preu final {price}',
+    'summary.withinEstimate': "dins l'estimació {range}",
+    'summary.aboveEstimate': "per sobre de l'estimació {range}",
+    'summary.belowEstimate': "per sota de l'estimació {range}",
+    'summary.cash': 'En efectiu al taxista',
+    'summary.duration': '{duration} des que el taxi va arribar',
+    'summary.booking': 'Reserva {id}',
+    'summary.history': "Veure-la a l'historial",
+    'summary.close': 'Tanca',
+
     // booking statuses (codes from the API, see STATUS in model.js)
     'status.0': 'Pendent',
     'status.0.5': 'Pagament pendent',
@@ -149,7 +180,7 @@ export const MESSAGES = {
     'detail.estimatedDistance': 'Distància estimada',
     'detail.estimatedDuration': 'Durada estimada',
     'detail.realDistance': 'Distància real',
-    'detail.realDuration': 'Durada real',
+    'detail.realDuration': 'Durada des que el taxi va arribar',
     'detail.vehicle': 'Vehicle',
     'detail.payment': 'Pagament',
     'detail.assigned': 'Assignada',

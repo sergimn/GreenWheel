@@ -5,6 +5,7 @@ export const KEYS = {
   session: 'gw-session',
   locale: 'gw-locale',
   activeBooking: 'gw-active-booking',
+  alerts: 'gw-alerts', // 'on' only after the passenger pressed Avisos and the browser allowed it
 };
 
 function store() {

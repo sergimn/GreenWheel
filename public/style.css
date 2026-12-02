@@ -502,3 +502,48 @@ button.link {
 input:disabled {
   opacity: 0.7;
 }
+
+/* Trip summary, when a trip finishes */
+.trip-summary {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.trip-summary h2 {
+  margin: 0 0 6px;
+  font-size: 1.1rem;
+}
+.trip-summary p {
+  margin: 0 0 4px;
+}
+.summary-price {
+  font-size: 1.4rem;
+  font-weight: 600;
+}
+.summary-estimate {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.summary-facts {
+  margin: 8px 0 12px;
+  padding-left: 18px;
+}
+.trip-summary .row button {
+  flex: 1;
+}
+
+/* The answer to a press of Avisos, under the top bar. Takes no space while empty. */
+.alerts-note {
+  margin: 0;
+  padding: 8px 16px;
+  color: var(--fg);
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9rem;
+}
+.alerts-note:empty {
+  padding: 0;
+  border: 0;
+}
