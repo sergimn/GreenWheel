@@ -355,7 +355,10 @@ test('live booking: the map follows the taxi until the user moves it, and dims a
   await page.clock.install();
   await signIn(page);
   await resumeBooking(page, live.id);
-  await page.route(`**/api/booking/${live.id}`, (route) => route.fulfill({ json: live }));
+  let failing = false;
+  await page.route(`**/api/booking/${live.id}`, (route) =>
+    failing ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: live }),
+  );
   await page.goto('/');
   const line = page.locator('#approach-status');
   await expect(line).toHaveText('A uns 100 m · Posició de fa 10 s o més');
@@ -381,7 +384,8 @@ test('live booking: the map follows the taxi until the user moves it, and dims a
   await page.getByRole('button', { name: 'Centra el taxi' }).click();
   expect(await taxiInView()).toBe(true);
 
-  // No new point for 90 s: the age grows and the taxi is dimmed.
+  // The API stops answering for 90 s: the last position keeps ageing and the taxi is dimmed.
+  failing = true;
   await page.clock.runFor(96_000);
   await expect(line).toHaveText('A uns 100 m · Posició de fa ~2 min');
   await expect(page.locator('.car-icon')).toHaveClass(/stale/);

@@ -40,11 +40,16 @@ export function cleanTrail(pts) {
 }
 
 /**
- * A duration as minutes and seconds: "41 s", "2 min 41 s", "3 min".
+ * A duration: "41 s", "2 min 41 s", "3 min", and from an hour on "1 h 5 min" (no seconds).
  * @param {number} ms
  */
 export function formatWait(ms) {
   const total = Math.max(0, Math.round(ms / 1000));
+  if (total >= 3600) {
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    return m ? `${h} h ${m} min` : `${h} h`;
+  }
   const min = Math.floor(total / 60);
   const sec = total % 60;
   if (!min) return `${sec} s`;
@@ -125,6 +130,7 @@ export function positionAgeText(seen, now) {
   if (!seen) return '';
   const sec = Math.max(0, (now - seen.at) / 1000);
   if (seen.exact && sec < 10) return t('approach.ageNow');
-  const age = sec < 60 ? `${Math.max(10, Math.round(sec / 10) * 10)} s` : `${Math.round(sec / 60)} min`;
+  // Tens of seconds up to 50 s, so 55 s reads "1 min" rather than "60 s".
+  const age = sec < 55 ? `${Math.max(10, Math.round(sec / 10) * 10)} s` : `${Math.max(1, Math.round(sec / 60))} min`;
   return t(seen.exact ? 'approach.age' : 'approach.ageAtLeast', { age });
 }

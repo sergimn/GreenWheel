@@ -67,8 +67,12 @@ function moveMap(move) {
   }
 }
 
+// Keys Leaflet's keyboard handler pans or zooms with. Its pans fire no dragstart.
+const MAP_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', '+', '-', '=', '_'];
+
 /**
- * Calls onUserMove when the user drags or zooms the map, not when this module moves it.
+ * Calls onUserMove when the user drags, zooms or pans the map with the keyboard, not when this
+ * module moves it.
  * @param {any} map @param {() => void} onUserMove
  */
 export function watchUserMoves(map, onUserMove) {
@@ -77,6 +81,9 @@ export function watchUserMoves(map, onUserMove) {
   };
   map.on('dragstart', handler);
   map.on('zoomstart', handler);
+  map.getContainer().addEventListener('keydown', (/** @type {KeyboardEvent} */ e) => {
+    if (MAP_KEYS.includes(e.key)) handler();
+  });
 }
 
 /**
@@ -125,7 +132,7 @@ export function setTaxiStale(layers, stale) {
 }
 
 /**
- * A "Centra el taxi" button on the map, hidden until showCenterControl(true).
+ * A "Centra el taxi" button on the map. It starts hidden: the caller toggles its hidden class.
  * @param {any} map @param {() => void} onClick
  * @returns {HTMLButtonElement}
  */
@@ -133,6 +140,7 @@ export function addCenterControl(map, onClick) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'map-center-btn hidden';
+  button.dataset.i18n = 'map.centerTaxi'; // so translatePage updates it
   button.textContent = t('map.centerTaxi');
   const Control = L.Control.extend({
     onAdd: () => {

@@ -41,7 +41,6 @@ export const MESSAGES = {
     'trip.useLocation': '📍 Fes servir la meva ubicació',
     'trip.estimate': 'Veure preus',
     'trip.book': 'Reserva',
-    'vehicle.title': 'El teu taxi',
     'trip.cancel': 'Cancel·la la reserva',
 
     // map and address search
@@ -85,6 +84,7 @@ export const MESSAGES = {
     'booking.cancelFailed': "No s'ha pogut cancel·lar: {error}",
 
     // the assigned car and its approach (approach.js)
+    'vehicle.title': 'El teu taxi',
     'vehicle.assignedAt': 'Assignat a les {time}',
     'vehicle.assignedAfter': '{wait} després de reservar',
     'approach.distance': 'A uns {distance}',

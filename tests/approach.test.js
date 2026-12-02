@@ -37,6 +37,8 @@ test('formatWait: seconds, then minutes and seconds', () => {
   assert.equal(formatWait(161_000), '2 min 41 s');
   assert.equal(formatWait(180_000), '3 min');
   assert.equal(formatWait(-5), '0 s');
+  assert.equal(formatWait(3_600_000), '1 h');
+  assert.equal(formatWait(3_903_000), '1 h 5 min');
 });
 
 test('assignmentText: time of assignment and the wait since booking', () => {
@@ -84,6 +86,8 @@ test('positionAgeText and isPositionStale', () => {
   assert.equal(positionAgeText(seen, 4000), 'Posició actualitzada ara');
   assert.equal(positionAgeText(seen, 38_000), 'Posició de fa ~40 s');
   assert.equal(positionAgeText(seen, 150_000), 'Posició de fa ~3 min');
+  assert.equal(positionAgeText(seen, 54_000), 'Posició de fa ~50 s');
+  assert.equal(positionAgeText(seen, 57_000), 'Posició de fa ~1 min');
   // At first sight the point may already be old.
   assert.equal(positionAgeText({ ...seen, exact: false }, 2000), 'Posició de fa 10 s o més');
   assert.equal(isPositionStale(seen, STALE_POSITION_MS - 1), false);

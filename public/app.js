@@ -783,6 +783,7 @@ function startPolling() {
       }
       if (lastSuccessAt == null) showFreshness(t('booking.statusFailed', { error: errorText(err) }));
       else showFreshness((now) => t('booking.updatedAgo', { age: ageText(now - lastSuccessAt) }));
+      refreshPositionAge(); // the last known position keeps getting older meanwhile
     },
   });
   state.poller = poller;
@@ -833,6 +834,19 @@ function showVehicle(b, phase = null) {
         : [];
   line.textContent = parts.filter(Boolean).join(' · ');
   line.classList.toggle('hidden', !line.textContent);
+}
+
+// When a poll fails, the taxi on screen is the last one seen: age it and dim it as time passes.
+function refreshPositionAge() {
+  const now = Date.now();
+  setTaxiStale(state.tracking, isPositionStale(state.positionSeen, now));
+  const line = $('#approach-status');
+  const age = positionAgeText(state.positionSeen, now);
+  if (!age || line.classList.contains('hidden')) return;
+  // The age is always the last part of the line.
+  const parts = line.textContent.split(' · ');
+  parts[parts.length - 1] = age;
+  line.textContent = parts.join(' · ');
 }
 
 function stopPolling() {
