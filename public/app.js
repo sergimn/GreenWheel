@@ -731,7 +731,10 @@ function stopPolling() {
 async function cancelBooking() {
   if (!state.bookingId || state.cancelling) return;
   if (!confirm(t('booking.confirmCancel'))) return;
-  const id = state.bookingId;
+  const id = String(state.bookingId);
+  // Signed out or switched account while the request was out. (A booking made here holds the id
+  // as the API returned it, a resumed one as a string, so they are compared as strings.)
+  const movedOn = () => String(state.bookingId) !== id;
   // A poll answering meanwhile would show the cancellation as "no taxi", then this one again.
   state.cancelling = true;
   try {
@@ -740,16 +743,16 @@ async function cancelBooking() {
       body: {},
       query: { clientId: CLIENT_ID },
     });
-    if (state.bookingId !== id) {
-      // Signed out or switched account meanwhile: forget the booking, leave the screen alone.
-      if (parseActiveBooking(readItem(KEYS.activeBooking))?.id === String(id)) removeItem(KEYS.activeBooking);
+    if (movedOn()) {
+      // Forget the booking, and leave the screen to whoever is using it now.
+      if (parseActiveBooking(readItem(KEYS.activeBooking))?.id === id) removeItem(KEYS.activeBooking);
       return;
     }
     endTrip();
     renderSteps(-1);
     setBookingStatus(t('booking.cancelled'), { urgent: true });
   } catch (err) {
-    setError('booking-error', t('booking.cancelFailed', { error: errorText(err) }));
+    if (!movedOn()) setError('booking-error', t('booking.cancelFailed', { error: errorText(err) }));
   } finally {
     state.cancelling = false;
   }
