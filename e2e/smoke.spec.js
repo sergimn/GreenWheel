@@ -1,4 +1,4 @@
-import { API, expect, signIn, test } from './fixtures.js';
+import { API, expect, SESSION, signIn, test } from './fixtures.js';
 
 test.afterEach(({ pageErrors, unexpected }) => {
   expect(pageErrors, 'console errors').toEqual([]);
@@ -62,4 +62,75 @@ test('signed in: the history lists past trips and shows their details', async ({
   await expect(detail).toContainText('VehicleToyota · 1234ABC');
   await expect(detail).toContainText('PagamentEfectiu');
   await expect(page.locator('#trip-map .leaflet-overlay-pane path')).toHaveCount(4); // 2 lines, start and end;
+});
+
+// A booking left active by an earlier visit is picked up and tracked. The answers to its polls are
+// changed between ticks, and the page clock skips the 8 s waits.
+test('live booking: phases, steps and screen-reader announcements', async ({ page }) => {
+  const id = 777;
+  let live = { id, estat: 1, origenX: '2.1404', origenY: '41.3790', origenAddress: 'Estació de Sants' };
+  await page.clock.install();
+  await signIn(page);
+  await page.addInitScript(
+    (active) => {
+      localStorage.setItem('gw-active-booking', JSON.stringify(active));
+    },
+    { id: String(id), userId: SESSION.userId },
+  );
+  await page.route(`**/api/booking/${id}`, (route) => route.fulfill({ json: live }));
+  await page.goto('/');
+
+  const status = page.locator('#booking-status');
+  const steps = page.getByRole('list', { name: 'Progrés de la reserva' });
+  await expect(status).toHaveText('Cercant un taxi');
+  await expect(steps.locator('[aria-current="step"]')).toHaveText('Cercant');
+  await expect(page.locator('#booking-announce')).toHaveText('Cercant un taxi');
+
+  // Assigned, and the taxi's last point is about 20 m from the pickup.
+  live = {
+    ...live,
+    estat: 2,
+    dataAssignacio: '2026-12-01T10:02:41Z',
+    marca: 'Toyota',
+    matricula: '1234ABC',
+    tracking: 'LINESTRING(2.1392 41.3784,2.1402 41.3789)',
+  };
+  await page.clock.runFor(8000);
+  await expect(status).toHaveText('El taxi està arribant — Toyota · 1234ABC');
+  await expect(steps.locator('[aria-current="step"]')).toHaveText('Assignat');
+  await expect(steps.locator('li.done')).toHaveText(['Cercant']);
+  await expect(page.locator('#booking-alert')).toHaveText('El taxi està arribant — Toyota · 1234ABC');
+  await expect(page.locator('.car-icon')).toBeVisible();
+
+  live = { ...live, estat: 5 };
+  await page.clock.runFor(8000);
+  await expect(status).toHaveText('Trajecte finalitzat — Toyota · 1234ABC');
+  await expect(steps.locator('li.done')).toHaveCount(5);
+  await expect(steps.locator('[aria-current="step"]')).toHaveCount(0);
+  await expect(page.locator('#cancel-btn')).toBeHidden();
+});
+
+test('live booking: no taxi assigned', async ({ page }) => {
+  const id = 778;
+  let live = { id, estat: 1 };
+  await page.clock.install();
+  await signIn(page);
+  await page.addInitScript(
+    (active) => {
+      localStorage.setItem('gw-active-booking', JSON.stringify(active));
+    },
+    { id: String(id), userId: SESSION.userId },
+  );
+  await page.route(`**/api/booking/${id}`, (route) => route.fulfill({ json: live }));
+  await page.goto('/');
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+
+  // What the API sent when no taxi was free: status 6, never assigned, no reason.
+  live = { id, estat: 6, dataAssignacio: null, motiuCancelacio: null };
+  await page.clock.runFor(8000);
+  const text = "No s'ha assignat cap taxi. La reserva s'ha cancel·lat.";
+  await expect(page.locator('#booking-status')).toHaveText(text);
+  await expect(page.locator('#booking-alert')).toHaveText(text);
+  await expect(page.locator('#trip-steps')).toBeHidden();
+  await expect(page.locator('#estimate-btn')).toBeVisible();
 });

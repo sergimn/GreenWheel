@@ -145,7 +145,17 @@
         <div id="services" class="services"></div>
 
         <button id="book-btn" class="primary hidden" disabled data-i18n="trip.book">Reserva</button>
+        <ol id="trip-steps" class="steps hidden" aria-label="Progrés de la reserva" data-i18n-aria-label="steps.label">
+          <li data-i18n="steps.searching">Cercant</li>
+          <li data-i18n="steps.assigned">Assignat</li>
+          <li data-i18n="steps.atDoor">A la porta</li>
+          <li data-i18n="steps.onBoard">A bord</li>
+          <li data-i18n="steps.finished">Finalitzat</li>
+        </ol>
         <p id="booking-status" class="status"></p>
+        <!-- Screen readers hear status changes here, once each, rather than every poll. -->
+        <p id="booking-announce" class="sr-only" role="status"></p>
+        <p id="booking-alert" class="sr-only" role="alert"></p>
         <p id="payment-link" class="status hidden"></p>
         <button id="cancel-btn" class="ghost hidden" data-i18n="trip.cancel">Cancel·la la reserva</button>
         <p id="booking-error" class="error hidden"></p>

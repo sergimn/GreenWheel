@@ -65,6 +65,7 @@ export const TAXI_PROFILE_ID = 0;
  * @property {string | null} date
  * @property {I18nText | null} serviceName
  * @property {string | null} originAddress
+ * @property {[number, number] | null} pickup  [lat, lng] of the pickup, or null when the API sends none
  * @property {string | null} destinationAddress
  * @property {boolean} hasDestination  false when the passenger gave no destination
  * @property {string | null} plannedRoute  WKT, or null when the passenger gave no destination
@@ -110,6 +111,15 @@ export function normalizeEstimate(raw) {
 /** @param {any} v */
 const positive = (v) => (+v > 0 ? v : null);
 
+// The API sends coordinates as strings, x = longitude and y = latitude.
+/** @param {any} x @param {any} y @returns {[number, number] | null} */
+function latLng(x, y) {
+  if (x == null || y == null || x === '' || y === '') return null;
+  const lat = Number(y);
+  const lng = Number(x);
+  return Number.isFinite(lat) && Number.isFinite(lng) ? [lat, lng] : null;
+}
+
 /** @param {any} raw @returns {Booking} */
 export function normalizeBooking(raw) {
   const b = raw || {};
@@ -120,6 +130,7 @@ export function normalizeBooking(raw) {
     date: b.dataServei || null,
     serviceName: b.tipusServeiI18n || null,
     originAddress: b.origenAddress || null,
+    pickup: latLng(b.origenX, b.origenY),
     destinationAddress: b.destiAddress || null,
     hasDestination: hasPlannedRoute(b),
     plannedRoute: hasPlannedRoute(b) ? b.recorregutEstimat || null : null,

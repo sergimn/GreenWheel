@@ -69,6 +69,8 @@ const rawBooking = {
   dataServei: '2026-11-30T10:00:00Z',
   tipusServeiI18n: { ca: 'Taxi', es: 'Taxi' },
   origenAddress: 'Sants',
+  origenX: '2.1404',
+  origenY: '41.3790',
   destiAddress: 'Glòries',
   recorregutEstimat: 'LINESTRING(2 41, 3 42)',
   tracking: 'LINESTRING(2 41, 2.5 41.5)',
@@ -92,6 +94,7 @@ test('normalizeBooking: renames the API fields', () => {
     date: '2026-11-30T10:00:00Z',
     serviceName: { ca: 'Taxi', es: 'Taxi' },
     originAddress: 'Sants',
+    pickup: [41.379, 2.1404],
     destinationAddress: 'Glòries',
     hasDestination: true,
     plannedRoute: 'LINESTRING(2 41, 3 42)',
@@ -115,6 +118,13 @@ test('normalizeBooking: status is read from "status" first, then "estat"', () =>
   assert.equal(normalizeBooking({ estat: 3 }).status, 3);
   assert.equal(normalizeBooking({ status: 0, estat: 3 }).status, 0);
   assert.equal(normalizeBooking({}).status, null);
+});
+
+test('normalizeBooking: the pickup is [lat, lng] from the x/y strings, or null', () => {
+  assert.deepEqual(normalizeBooking({ origenX: '2.1404', origenY: '41.3790' }).pickup, [41.379, 2.1404]);
+  assert.equal(normalizeBooking({}).pickup, null);
+  assert.equal(normalizeBooking({ origenX: '', origenY: '41.3790' }).pickup, null);
+  assert.equal(normalizeBooking({ origenX: 'x', origenY: '41.3790' }).pickup, null);
 });
 
 test('normalizeBooking: no planned route when the passenger gave no destination', () => {

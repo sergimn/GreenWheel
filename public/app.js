@@ -24,6 +24,7 @@ import {
 import { getLocale, paymentLabel, setLocale as setI18nLocale, statusLabel, t, translatePage } from './lib/i18n.js';
 import { isFinalStatus, normalizeBooking, normalizeEstimate, normalizeHistory, pickText } from './lib/model.js';
 import { KEYS, readItem, readJson, removeItem, writeItem, writeJson } from './lib/storage.js';
+import { phaseStep, tripStatus } from './lib/trip.js';
 import { addOsmTiles, BARCELONA, clearTracking, drawRoute, drawTracking, drawTripMap, noTracking } from './map.js';
 import { setSignedIn, showView } from './views.js';
 
@@ -474,14 +475,48 @@ function setTripLocked(locked, { keepQuote = false } = {}) {
 }
 
 // Stops tracking on this page and frees the form, without forgetting the stored booking.
-function leaveTrip() {
+/** @param {{ keepStatus?: boolean }} [options] keepStatus: leave the last headline and steps on screen */
+function leaveTrip({ keepStatus = false } = {}) {
   stopPolling();
   state.bookingId = null;
   state.tracking = clearTracking(state.tracking);
   $('#cancel-btn').classList.add('hidden');
-  $('#booking-status').textContent = '';
+  if (!keepStatus) {
+    setBookingStatus('', { silent: true });
+    renderSteps(-1);
+  }
   showPaymentLink(null);
   setTripLocked(false);
+}
+
+// The live booking's headline. It is written only when its text changes, and each change is
+// announced once to screen readers: urgent ones (the taxi is here, the trip ended) at once, the rest
+// politely. Polling rewrites the same text every few seconds, which must not be re-announced.
+/** @param {string} text @param {{ urgent?: boolean, silent?: boolean }} [options] */
+function setBookingStatus(text, { urgent = false, silent = false } = {}) {
+  const line = $('#booking-status');
+  if (line.textContent === text) return;
+  line.textContent = text;
+  if (silent) return;
+  const polite = $('#booking-announce');
+  const assertive = $('#booking-alert');
+  polite.textContent = '';
+  assertive.textContent = '';
+  if (text) (urgent ? assertive : polite).textContent = text;
+}
+
+// The stepper under the headline: done steps, the current one, hidden when it doesn't apply.
+/** @param {number} current index in STEPS, or -1 to hide the stepper */
+function renderSteps(current) {
+  const list = $('#trip-steps');
+  list.classList.toggle('hidden', current < 0);
+  list.querySelectorAll('li').forEach((/** @type {HTMLElement} */ li, /** @type {number} */ i) => {
+    // The last step done means the trip is over: it is shown as done, not as current.
+    const done = i < current || (i === current && i === list.children.length - 1);
+    li.classList.toggle('done', done);
+    if (i === current && !done) li.setAttribute('aria-current', 'step');
+    else li.removeAttribute('aria-current');
+  });
 }
 
 // The 3DS2 link has its own line, so status updates from polling don't remove it.
@@ -501,10 +536,8 @@ function showPaymentLink(url) {
 
 // The trip is over: forget it and free the form for a new one. The last status line stays.
 function endTrip() {
-  const status = $('#booking-status').textContent;
   removeItem(KEYS.activeBooking);
-  leaveTrip();
-  $('#booking-status').textContent = status;
+  leaveTrip({ keepStatus: true });
 }
 
 // Picks up tracking of this user's booking from a previous visit or sign-in.
@@ -604,7 +637,8 @@ async function createBooking() {
   // Lock before sending, so the trip can't change and a second booking can't start meanwhile.
   state.bookingInFlight = true;
   setTripLocked(true);
-  $('#booking-status').textContent = t('booking.sending');
+  renderSteps(-1);
+  setBookingStatus(t('booking.sending'));
   const userId = state.session.userId;
   // Signed out, or another session imported, while the request was out.
   const sessionChanged = () => String(state.session?.userId) !== String(userId);
@@ -616,14 +650,14 @@ async function createBooking() {
     if (sessionChanged()) return refreshEstimateButton();
     state.bookingId = res.serviceId;
     setTripLocked(true);
-    $('#booking-status').textContent = t('booking.created', { id: res.serviceId });
+    setBookingStatus(t('booking.created', { id: res.serviceId }));
     if (res.payment3ds2 && res.url3ds2) showPaymentLink(res.url3ds2);
     startPolling(); // also after 3DS2, so a failed or abandoned payment (status 55) frees the form
     $('#cancel-btn').classList.remove('hidden');
   } catch (err) {
     state.bookingInFlight = false;
     if (sessionChanged()) return refreshEstimateButton();
-    $('#booking-status').textContent = '';
+    setBookingStatus('', { silent: true });
     setTripLocked(false, { keepQuote: true });
     $('#book-btn').classList.remove('hidden');
     $('#book-btn').disabled = false;
@@ -634,6 +668,16 @@ async function createBooking() {
   }
 }
 
+// Shows one reading of the live booking: headline, steps and the taxi on the map.
+/** @param {import('./lib/model.js').Booking} b */
+function applyBooking(b) {
+  const { phase, text, urgent } = tripStatus(b);
+  setBookingStatus(text, { urgent });
+  renderSteps(phaseStep(phase));
+  state.tracking = drawTracking(state.map, state.tracking, b.tracking);
+  if (isFinalStatus(b.status)) endTrip();
+}
+
 function startPolling() {
   stopPolling();
   const tick = async () => {
@@ -642,20 +686,18 @@ function startPolling() {
     try {
       const b = normalizeBooking(await api.request(`/booking/${encodeURIComponent(id)}`));
       if (state.bookingId !== id) return; // the trip ended or changed while waiting
-      $('#booking-status').textContent =
-        t('booking.status', { status: statusLabel(b.status) }) + (b.vehicle ? ` — ${b.vehicle}` : '');
-      state.tracking = drawTracking(state.map, state.tracking, b.tracking);
-      if (isFinalStatus(b.status)) endTrip();
+      applyBooking(b);
     } catch (err) {
       if (state.bookingId !== id) return;
       const status = /** @type {any} */ (err).status;
       if (status === 403 || status === 404) {
         // This account can't read the booking, so it can't track or cancel it either.
-        $('#booking-status').textContent = t('booking.notFound');
+        setBookingStatus(t('booking.notFound'));
+        renderSteps(-1);
         endTrip();
         return;
       }
-      $('#booking-status').textContent = t('booking.statusFailed', { error: errorText(err) });
+      setBookingStatus(t('booking.statusFailed', { error: errorText(err) }));
     }
   };
   tick();
@@ -677,7 +719,8 @@ async function cancelBooking() {
       query: { clientId: CLIENT_ID },
     });
     endTrip();
-    $('#booking-status').textContent = t('booking.cancelled');
+    renderSteps(-1);
+    setBookingStatus(t('booking.cancelled'), { urgent: true });
   } catch (err) {
     setError('booking-error', t('booking.cancelFailed', { error: errorText(err) }));
   }
