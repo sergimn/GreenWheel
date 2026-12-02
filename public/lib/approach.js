@@ -13,7 +13,7 @@ export const STALE_POSITION_MS = 90_000;
 /** @typedef {[number, number]} LatLng */
 
 /**
- * The plate grouped as it is printed on the car: "6754MSX" → "6754 MSX", "B1234XY" → "B 1234 XY".
+ * The plate grouped as it is printed on the car: "1234BCD" → "1234 BCD", "B1234XY" → "B 1234 XY".
  * Anything else is returned trimmed and in capitals.
  * @param {string | null | undefined} raw
  */

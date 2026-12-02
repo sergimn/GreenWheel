@@ -109,6 +109,7 @@
             >Tria origen i destinació: escriu una adreça, fes clic al mapa o fes servir la teva ubicació.</span
           >
         </p>
+        <div id="active-bookings" class="active-bookings hidden" aria-live="polite"></div>
 
         <form id="address-form" class="form">
           <label
@@ -158,6 +159,7 @@
         <div id="services" class="services"></div>
 
         <button id="book-btn" class="primary hidden" disabled data-i18n="trip.book">Reserva</button>
+        <div id="current-trip" class="current-trip hidden"></div>
         <ol
           id="trip-steps"
           class="steps hidden"

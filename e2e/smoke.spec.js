@@ -1,4 +1,4 @@
-import { API, expect, resumeBooking, SESSION, signIn, test } from './fixtures.js';
+import { activeEntry, API, expect, resumeBooking, SESSION, signIn, signInTracking, test } from './fixtures.js';
 
 /* global window, document -- the callbacks passed to addInitScript and evaluate run in the page */
 
@@ -544,4 +544,105 @@ test('live booking: the map follows the taxi until the user moves it, and dims a
   await page.clock.runFor(96_000);
   await expect(line).toHaveText('A uns 100 m · Posició de fa ~2 min');
   await expect(page.locator('.car-icon')).toHaveClass(/stale/);
+});
+
+/** Picks Sants → Glòries. @param {import('@playwright/test').Page} page */
+async function chooseTrip(page) {
+  await page.locator('[name="origin"]').fill('Sants');
+  await page.locator('[data-search="origin"]').click();
+  await page.locator('[data-results="origin"] button', { hasText: 'Estació de Sants' }).click();
+  await page.locator('[name="destination"]').fill('Glòries');
+  await page.locator('[data-search="destination"]').click();
+  await page.locator('[data-results="destination"] button', { hasText: 'Glòries' }).click();
+}
+
+test.describe('a taxi booked by phone', () => {
+  test.use({ activeBookings: [activeEntry(API.phoneBooking)] });
+
+  test('is offered on load, and following it rebuilds the trip with the operator note', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/');
+    const offer = page.locator('#active-bookings .active-booking');
+    await expect(offer).toContainText('Tens un taxi en curs: Sagrada Família, Barcelona → bcn, España');
+    await offer.getByRole('button', { name: 'Segueix-lo' }).click();
+
+    await expect(page.locator('#active-bookings')).toBeHidden();
+    const trip = page.locator('#current-trip');
+    await expect(trip).toContainText(`Reserva ${API.phoneBooking.id}`);
+    await expect(trip).toContainText('Sagrada Família, Barcelona → bcn, España');
+    await expect(trip).toContainText('Preu estimat: 11.7 – 14.6 €');
+    // No taxi yet: the note is open, as written.
+    const note = trip.locator('details.operator-note');
+    await expect(note).toHaveAttribute('open', '');
+    await expect(note.locator('summary')).toHaveText('Nota de la central (en fer la reserva)');
+    await expect(note.locator('p')).toHaveText('AVISAT DE RETARD DE 15 MINUTS');
+    await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+    await expect(page.locator('[name="origin"]')).toHaveValue('Sagrada Família, Barcelona');
+    // "bcn, España" is the city centre: an origin marker, but no destination marker and no route.
+    await expect(page.locator('#map .leaflet-marker-icon')).toHaveCount(1);
+    await expect(page.locator('#map .leaflet-overlay-pane path')).toHaveCount(0);
+    await expect(page.locator('#cancel-btn')).toBeVisible();
+  });
+
+  test('is offered when the trip on screen ends, and following it closes that trip summary', async ({ page }) => {
+    const id = 790;
+    let live = { id, estat: 4, tracking: 'LINESTRING(2.1404 41.3790, 2.1600 41.3900)' };
+    await page.clock.install();
+    await signInTracking(page, id);
+    await page.route(`**/api/booking/${id}`, (route) => route.fulfill({ json: live }));
+    await page.goto('/');
+    await expect(page.locator('.car-icon')).toHaveCount(1);
+    // While a trip is followed, the other active booking is not offered.
+    await expect(page.locator('#active-bookings')).toBeHidden();
+
+    live = { ...live, estat: 5, import: 12.95, tracking: 'LINESTRING(2.1404 41.3790, 2.1600 41.3900, 2.1870 41.4036)' };
+    await page.clock.runFor(8000);
+    const summary = page.getByRole('region', { name: 'Viatge acabat' });
+    await expect(summary).toBeVisible();
+    const offer = page.locator('#active-bookings .active-booking');
+    await offer.getByRole('button', { name: 'Segueix-lo' }).click();
+
+    await expect(summary).toBeHidden();
+    await expect(page.locator('#current-trip')).toContainText(`Reserva ${API.phoneBooking.id}`);
+    // No taxi yet for the new booking: the old one's car and trail are gone.
+    await expect(page.locator('.car-icon')).toHaveCount(0);
+    await expect(page.locator('#map .leaflet-overlay-pane path')).toHaveCount(0);
+    await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+  });
+
+  test('stops a second booking', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/');
+    await expect(page.locator('#active-bookings .active-booking')).toBeVisible();
+    await chooseTrip(page);
+    await page.locator('.service').click();
+    await page.getByRole('button', { name: 'Reserva', exact: true }).click();
+    await expect(page.locator('#booking-error')).toHaveText(
+      "Ja tens un taxi en curs. Segueix-lo o cancel·la'l abans de demanar-ne un altre.",
+    );
+    await expect(page.getByRole('button', { name: 'Reserva', exact: true })).toBeEnabled();
+    // No POST /booking: it would show up as an unexpected request.
+  });
+});
+
+test.describe('after a reload', () => {
+  test.use({ activeBookings: [activeEntry(API.assignedBooking)] });
+
+  test('the tracked trip comes back on screen, with the note folded once a taxi is assigned', async ({ page }) => {
+    await signInTracking(page, API.assignedBooking.id);
+    await page.goto('/');
+    const trip = page.locator('#current-trip');
+    await expect(trip).toContainText(`Reserva ${API.assignedBooking.id}`);
+    await expect(trip).toContainText('Estació de Sants → Plaça de les Glòries');
+    await expect(page.locator('#booking-status')).toHaveText('Taxi assignat. Localitzant-lo… — Toyota · 1234ABC');
+    const note = trip.locator('details.operator-note');
+    await expect(note).not.toHaveAttribute('open', '');
+    await note.locator('summary').click();
+    await expect(note.locator('p')).toHaveText('AVISAT DE RETARD DE 15 MINUTS');
+    // The booking being followed is not offered again.
+    await expect(page.locator('#active-bookings')).toBeHidden();
+    await expect(page.locator('#map .leaflet-marker-icon')).toHaveCount(2);
+    await expect(page.locator('#map .leaflet-overlay-pane path')).toHaveCount(1); // the planned route
+    await expect(page.locator('[name="destination"]')).toBeDisabled();
+  });
 });

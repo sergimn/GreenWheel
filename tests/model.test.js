@@ -4,6 +4,8 @@ import {
   FINAL_STATUSES,
   STATUS,
   isFinalStatus,
+  isTaxiAssigned,
+  normalizeActiveBookings,
   normalizeBooking,
   normalizeEstimate,
   normalizeHistory,
@@ -67,11 +69,14 @@ const rawBooking = {
   id: 7,
   estat: 5,
   dataServei: '2026-11-30T10:00:00Z',
+  dataCreacio: '2026-11-30T09:59:58Z',
   tipusServeiI18n: { ca: 'Taxi', es: 'Taxi' },
   origenAddress: 'Sants',
   origenX: '2.1404',
   origenY: '41.3790',
   destiAddress: 'Glòries',
+  destiX: '2.1870',
+  destiY: '41.4036',
   recorregutEstimat: 'LINESTRING(2 41, 3 42)',
   tracking: 'LINESTRING(2 41, 2.5 41.5)',
   importEstimatMin: 10,
@@ -92,11 +97,14 @@ test('normalizeBooking: renames the API fields', () => {
     id: 7,
     status: 5,
     date: '2026-11-30T10:00:00Z',
+    createdAt: '2026-11-30T09:59:58Z',
     serviceName: { ca: 'Taxi', es: 'Taxi' },
     originAddress: 'Sants',
     pickup: [41.379, 2.1404],
     destinationAddress: 'Glòries',
     hasDestination: true,
+    hasExactDestination: true,
+    dropoff: [41.4036, 2.187],
     plannedRoute: 'LINESTRING(2 41, 3 42)',
     tracking: 'LINESTRING(2 41, 2.5 41.5)',
     estimatedPrice: { min: 10, max: 12 },
@@ -108,11 +116,11 @@ test('normalizeBooking: renames the API fields', () => {
     vehicle: 'Toyota · 1234ABC',
     vehicleMake: 'Toyota',
     plate: '1234ABC',
-    createdAt: null,
     paymentMethod: 0,
     assignedAt: '2026-11-30T10:02:00Z',
     finishedAt: null,
     cancelledAt: null,
+    operatorNote: null,
   });
 });
 
@@ -143,7 +151,90 @@ test('normalizeBooking: the pickup is [lat, lng] from the x/y strings, or null',
 test('normalizeBooking: no planned route when the passenger gave no destination', () => {
   const b = normalizeBooking({ ...rawBooking, destiAddress: 'Destino no facilitado' });
   assert.equal(b.hasDestination, false);
+  assert.equal(b.hasExactDestination, false);
   assert.equal(b.plannedRoute, null);
+  assert.equal(b.dropoff, null);
+});
+
+test('normalizeBooking: a destination that is only the city is a destination, but not an exact one', () => {
+  // Phone bookings can say "bcn, España", geocoded to the city centre.
+  const b = normalizeBooking({ ...rawBooking, destiAddress: 'bcn, España', destiX: '2.1686', destiY: '41.3874' });
+  assert.equal(b.hasDestination, true);
+  assert.equal(b.hasExactDestination, false);
+});
+
+test('normalizeBooking: 0,0 coordinates are no point', () => {
+  assert.equal(normalizeBooking({ origenX: '0', origenY: '0' }).pickup, null);
+  assert.equal(normalizeBooking({ destiAddress: 'Glòries', destiX: '0', destiY: '0' }).dropoff, null);
+  // Only both at zero: the prime meridian and the equator are real places.
+  assert.deepEqual(normalizeBooking({ origenX: '0', origenY: '41.4' }).pickup, [41.4, 0]);
+});
+
+test('normalizeBooking: the dropoff is [lat, lng] like the pickup, and null without a destination', () => {
+  assert.deepEqual(
+    normalizeBooking({ destiAddress: 'Glòries', destiX: '2.1870', destiY: '41.4036' }).dropoff,
+    [41.4036, 2.187],
+  );
+  assert.equal(normalizeBooking({ destiAddress: 'Glòries' }).dropoff, null);
+  assert.equal(
+    normalizeBooking({ destiAddress: 'Destino no facilitado', destiX: '2.1870', destiY: '41.4036' }).dropoff,
+    null,
+  );
+});
+
+test('normalizeBooking: the operator note is trimmed, and empty notes are none', () => {
+  // Invented text, in the shape a phone operator writes it.
+  assert.equal(
+    normalizeBooking({ observacions: 'AVISAT DE RETARD DE 15 MINUTS ' }).operatorNote,
+    'AVISAT DE RETARD DE 15 MINUTS',
+  );
+  assert.equal(normalizeBooking({ observacions: '  ' }).operatorNote, null);
+  assert.equal(normalizeBooking({ observacions: null }).operatorNote, null);
+});
+
+test('isTaxiAssigned: from "on the way" until the trip ends', () => {
+  assert.equal(isTaxiAssigned({ status: STATUS.INTEGRATED, assignedAt: null }), false);
+  assert.equal(isTaxiAssigned({ status: STATUS.SEARCHING, assignedAt: null }), false);
+  assert.equal(isTaxiAssigned({ status: STATUS.INTEGRATED, assignedAt: '2026-11-30T10:02:00Z' }), true);
+  for (const status of [STATUS.ON_THE_WAY, STATUS.AT_THE_DOOR, STATUS.ON_BOARD]) {
+    assert.equal(isTaxiAssigned({ status, assignedAt: null }), true);
+  }
+  assert.equal(isTaxiAssigned({ status: STATUS.FINISHED, assignedAt: '2026-11-30T10:02:00Z' }), false);
+  assert.equal(isTaxiAssigned({ status: null, assignedAt: null }), false);
+});
+
+test('normalizeActiveBookings: reads the plain list the API sends, without ended bookings', () => {
+  // The shape of GET /booking/user/{id}/active, with invented values.
+  const raw = [
+    {
+      id: 11,
+      estat: 1.0,
+      dataServei: '2026-11-30T10:00:00.000Z',
+      origenAddress: 'Sagrada Família, Barcelona',
+      destiAddress: 'Destino no facilitado',
+      metodePagament: 0,
+      tipusServei: 0,
+      tipusServeiI18n: { ca: 'Servei estàndard' },
+      inmediat: true,
+    },
+    { id: 12, estat: 2.0, origenAddress: 'Sants', destiAddress: 'Glòries' },
+    { id: 13, estat: 6.0 },
+    { estat: 1 },
+  ];
+  const list = normalizeActiveBookings(raw);
+  assert.deepEqual(
+    list.map((b) => [b.id, b.status, b.hasDestination]),
+    [
+      [11, 1, false],
+      [12, 2, true],
+    ],
+  );
+  assert.deepEqual(normalizeActiveBookings([]), []);
+  assert.deepEqual(normalizeActiveBookings(null), []);
+  assert.deepEqual(
+    normalizeActiveBookings({ booking: [{ id: 5, estat: 1 }] }).map((b) => b.id),
+    [5],
+  );
 });
 
 test('normalizeBooking: the creation time', () => {

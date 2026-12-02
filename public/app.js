@@ -35,7 +35,15 @@ import {
   t,
   translatePage,
 } from './lib/i18n.js';
-import { isFinalStatus, normalizeBooking, normalizeEstimate, normalizeHistory, pickText } from './lib/model.js';
+import {
+  isFinalStatus,
+  isTaxiAssigned,
+  normalizeActiveBookings,
+  normalizeBooking,
+  normalizeEstimate,
+  normalizeHistory,
+  pickText,
+} from './lib/model.js';
 import { createPoller } from './lib/poller.js';
 import { KEYS, readItem, readJson, removeItem, writeItem, writeJson } from './lib/storage.js';
 import { PHASE, phaseStep, stepStates, tripStatus } from './lib/trip.js';
@@ -68,12 +76,15 @@ import { setSignedIn, showView } from './views.js';
 /** @typedef {import('./lib/model.js').Point} Point */
 /** @typedef {import('./lib/model.js').Service} Service */
 /** @typedef {import('./lib/model.js').RouteInfo} RouteInfo */
+/** @typedef {import('./lib/model.js').Booking} Booking */
 /** @typedef {'origin' | 'destination'} PointKind */
 
 const CFG = window.GW_CONFIG || {};
 const CLIENT_ID = CFG.clientId || 'app';
 // Screen-reader announcements are emptied after this, so an old one is never read again later.
 const ANNOUNCE_CLEAR_MS = 5000;
+// While no booking is tracked, how often to ask the API for active ones (made by phone, in another app or tab).
+const ACTIVE_CHECK_MS = 45000;
 
 const state = {
   /** @type {Session | null} */
@@ -101,6 +112,16 @@ const state = {
   poller: null,
   /** @type {ReturnType<typeof setInterval> | null} keeps "Actualitzat fa …" current */
   freshnessTimer: null,
+  /** @type {ReturnType<typeof setInterval> | null} */
+  activeTimer: null,
+  activeSeq: 0, // bumped for each active-bookings check, so only the latest answer is shown
+  /** @type {string | null} the booking that just ended here, in case the active list still has it */
+  endedId: null,
+  /** @type {string | null} the tracked booking whose trip is drawn and summarised */
+  shownTripId: null,
+  /** @type {string | null} the booking whose operator note was folded when its taxi was assigned */
+  noteFoldedFor: null,
+  restoredTrip: false, // the trip's points were put on screen from the booking, after a reload or a resume
   /** @type {{ prefix: string, phone: string } | null} */
   smsIdentity: null,
   /** @type {any} the Leaflet map of the booking screen */
@@ -176,8 +197,7 @@ async function finishLogin(tokens) {
     session.user = null; // not needed for booking
   }
   writeJson(KEYS.session, session);
-  showBooking();
-  resumeActiveBooking();
+  enterBooking();
 }
 
 /** @param {SubmitEvent} e */
@@ -232,6 +252,7 @@ async function onPasswordLogin(e) {
 
 function logout() {
   leaveTrip(); // the stored booking stays, so the same user picks it up again after signing in
+  stopActiveChecks();
   state.session = null;
   removeItem(KEYS.session);
   showAlertsNote('');
@@ -252,6 +273,14 @@ function showBooking() {
   renderAlertsButton();
   initMap();
   setTimeout(() => state.map.invalidateSize(), 0);
+}
+
+// After signing in or loading a saved session: follow the stored booking, and look for others.
+function enterBooking() {
+  showBooking();
+  resumeActiveBooking();
+  checkActiveBookings();
+  startActiveChecks();
 }
 
 function showHistory() {
@@ -553,6 +582,17 @@ function leaveTrip({ keepStatus = false, keepTrail = false } = {}) {
   state.positionSeen = null;
   state.pickup = null;
   showVehicle(null);
+  state.shownTripId = null;
+  if (state.restoredTrip) {
+    // The points came from the booking, not from this page: start the next trip from a clean form.
+    state.restoredTrip = false;
+    clearPoint('origin');
+    clearPoint('destination');
+    $('[name="origin"]').value = '';
+    $('[name="destination"]').value = '';
+  }
+  $('#current-trip').classList.add('hidden');
+  $('#current-trip').textContent = '';
   $('#cancel-btn').classList.add('hidden');
   if (!keepStatus) {
     setBookingStatus('', { silent: true });
@@ -621,20 +661,169 @@ function showPaymentLink(url) {
 // The trip is over: forget it and free the form for a new one. The last status line stays.
 /** @param {{ keepTrail?: boolean }} [options] keepTrail: a finished trip keeps its trail beside the summary */
 function endTrip({ keepTrail = false } = {}) {
+  state.endedId = state.bookingId != null ? String(state.bookingId) : null;
   removeItem(KEYS.activeBooking);
   leaveTrip({ keepStatus: true, keepTrail });
+  checkActiveBookings(); // another booking may still be going, e.g. one made by phone
 }
 
 // Picks up tracking of this user's booking from a previous visit or sign-in.
 function resumeActiveBooking() {
   const active = parseActiveBooking(readItem(KEYS.activeBooking));
-  if (!active || state.bookingId) return;
+  if (!active || tripBusy()) return; // also while a booking is being sent: it must not be overwritten
   // A booking stored by another account stays for that account.
   if (active.userId != null && String(active.userId) !== String(state.session?.userId)) return;
   state.bookingId = active.id;
   setTripLocked(true);
   $('#cancel-btn').classList.remove('hidden');
+  showActiveBookings([]);
+  closeTripSummary(); // the last trip's summary, car and trail are not this booking's
   startPolling();
+}
+
+// ---------- active bookings (GET /booking/user/{id}/active) ----------
+// The API lists every booking of the user that hasn't ended, whatever made it: this page, another tab or
+// device, the official app or a phone call. This page tracks one at a time and offers to follow the others.
+
+/** @returns {Promise<Booking[] | null>} the active bookings, or null when the check failed or was replaced */
+async function checkActiveBookings() {
+  const userId = state.session?.userId;
+  if (userId == null) return null;
+  const seq = ++state.activeSeq;
+  const list = await fetchActiveBookings(userId);
+  // Dropped if a newer check started, or the user signed out or changed meanwhile.
+  if (!list || seq !== state.activeSeq || String(state.session?.userId) !== String(userId)) return null;
+  showActiveBookings(list);
+  return list;
+}
+
+/** @param {number | string} userId @returns {Promise<Booking[] | null>} null when the request failed */
+async function fetchActiveBookings(userId) {
+  try {
+    const raw = await api.request(`/booking/user/${encodeURIComponent(userId)}/active`);
+    return normalizeActiveBookings(raw).filter((b) => String(b.id) !== state.endedId);
+  } catch {
+    return null; // only an offer: the next check tries again
+  }
+}
+
+/** Offers to follow the active bookings this page isn't tracking. @param {Booking[]} list */
+function showActiveBookings(list) {
+  const box = $('#active-bookings');
+  box.innerHTML = '';
+  const others = state.bookingId ? [] : list;
+  box.classList.toggle('hidden', !others.length);
+  for (const b of others) {
+    const row = document.createElement('div');
+    row.className = 'active-booking';
+    const text = document.createElement('span');
+    const route = `${shortAddress(b.originAddress)} → ${b.hasDestination ? shortAddress(b.destinationAddress) : t('current.noDestination')}`;
+    text.textContent = t('active.ongoing', { route, status: statusLabel(b.status) });
+    const follow = document.createElement('button');
+    follow.type = 'button';
+    follow.textContent = t('active.follow');
+    follow.addEventListener('click', () => followBooking(b.id));
+    row.append(text, follow);
+    box.appendChild(row);
+  }
+}
+
+/** @param {number | string} id */
+function followBooking(id) {
+  if (tripBusy() || !state.session) return;
+  writeJson(KEYS.activeBooking, { id: String(id), userId: state.session.userId });
+  resumeActiveBooking();
+}
+
+function startActiveChecks() {
+  if (state.activeTimer) clearInterval(state.activeTimer);
+  state.activeTimer = setInterval(() => {
+    if (!document.hidden && !tripBusy()) checkActiveBookings();
+  }, ACTIVE_CHECK_MS);
+}
+
+function stopActiveChecks() {
+  if (state.activeTimer) clearInterval(state.activeTimer);
+  state.activeTimer = null;
+  state.activeSeq++; // a check still in flight shows nothing
+  showActiveBookings([]);
+}
+
+// ---------- the tracked trip on screen ----------
+
+/** Puts the tracked booking's points, route and details on screen, also after a reload. @param {Booking} b */
+function showBookedTrip(b) {
+  const id = String(b.id);
+  if (state.shownTripId !== id) {
+    state.shownTripId = id;
+    placeBookedPoints(b);
+    renderCurrentTrip(b);
+  }
+  // The note was written before a taxi was found, so fold it once one is on the way (it can be reopened).
+  const note = /** @type {HTMLDetailsElement | null} */ ($('#current-trip .operator-note'));
+  if (note && isTaxiAssigned(b) && state.noteFoldedFor !== id) {
+    note.open = false;
+    state.noteFoldedFor = id;
+  }
+}
+
+/** @param {Booking} b */
+function placeBookedPoints(b) {
+  const origin = b.pickup;
+  if (!origin) return; // nothing to place: the form stays as it is
+  // A destination that is only a city ("bcn, España") gets no marker and no route: its point is the city centre.
+  const destination = b.hasExactDestination ? b.dropoff : null;
+  /** @param {Point | null} p @param {[number, number]} at [lat, lng] */
+  const near = (p, [lat, lng]) => p != null && Math.abs(+p.y - lat) < 1e-4 && Math.abs(+p.x - lng) < 1e-4;
+  // Booked from this page: the points and route are already there.
+  if (near(state.origin, origin) && (!destination || near(state.destination, destination))) return;
+  state.restoredTrip = true;
+  setPoint('origin', { lat: origin[0], lng: origin[1], address: b.originAddress });
+  if (destination) {
+    setPoint('destination', { lat: destination[0], lng: destination[1], address: b.destinationAddress });
+  } else {
+    clearPoint('destination');
+    $('[name="destination"]').value = b.hasDestination ? b.destinationAddress || '' : '';
+  }
+  state.routeLine = destination ? drawRoute(state.map, state.routeLine, b.plannedRoute) : null;
+  // Not animated: a zoom animation still running would swallow the user's first drag of the map.
+  if (!state.routeLine) state.map.setView(origin, 15, { animate: false });
+  setTripLocked(true); // the new markers can't be dragged either
+}
+
+/** The booking id, when it was made, the trip, the estimate and the operator's note. @param {Booking} b */
+function renderCurrentTrip(b) {
+  const box = $('#current-trip');
+  box.textContent = '';
+  const locale = getLocale();
+  /** @param {string} text @param {string} [className] */
+  const line = (text, className) => {
+    const p = document.createElement('p');
+    p.textContent = text;
+    if (className) p.className = className;
+    box.appendChild(p);
+  };
+  const made = formatDate(b.createdAt || b.date, locale);
+  line(
+    [t('current.title', { id: b.id }), made && t('current.bookedAt', { date: made })].filter(Boolean).join(' · '),
+    'current-title',
+  );
+  const destination = b.hasDestination ? b.destinationAddress || '—' : t('current.noDestination');
+  line(`${b.originAddress || '—'} → ${destination}`);
+  if (b.estimatedPrice) line(t('current.estimate', b.estimatedPrice));
+  if (b.operatorNote) {
+    const details = document.createElement('details');
+    details.className = 'operator-note';
+    details.open = !isTaxiAssigned(b);
+    const summary = document.createElement('summary');
+    summary.textContent = t('current.operatorNote');
+    const text = document.createElement('p');
+    text.textContent = b.operatorNote; // shown as written: never read as an arrival time
+    details.append(summary, text);
+    box.appendChild(details);
+    if (!details.open) state.noteFoldedFor = String(b.id);
+  }
+  box.classList.remove('hidden');
 }
 
 // ---------- estimate and booking ----------
@@ -729,6 +918,24 @@ async function createBooking() {
   const userId = state.session.userId;
   // Signed out, or another session imported, while the request was out.
   const sessionChanged = () => String(state.session?.userId) !== String(userId);
+  // A taxi booked elsewhere (by phone, another tab or device) would make this a second one. If the check
+  // fails, the booking goes ahead: the check is a safety net, not a gate. Its own request, so a newer
+  // periodic check can't turn its answer into "none".
+  const active = await fetchActiveBookings(userId);
+  if (sessionChanged()) {
+    state.bookingInFlight = false;
+    return refreshEstimateButton();
+  }
+  if (active?.length) {
+    state.activeSeq++; // this answer is the newest
+    showActiveBookings(active);
+    state.bookingInFlight = false;
+    setBookingStatus('', { silent: true });
+    setTripLocked(false, { keepQuote: true });
+    $('#book-btn').classList.remove('hidden');
+    $('#book-btn').disabled = false;
+    return setError('booking-error', t('booking.alreadyActive'));
+  }
   try {
     const res = await api.request('/booking', { method: 'POST', body });
     state.bookingInFlight = false;
@@ -758,6 +965,7 @@ async function createBooking() {
 // Shows one reading of the live booking: headline, steps and the taxi on the map.
 /** @param {import('./lib/model.js').Booking} b */
 function applyBooking(b) {
+  showBookedTrip(b);
   const { phase, text, urgent } = tripStatus(b, state.phase);
   const alert = alertFor(state.phase, phase);
   state.phase = phase;
@@ -1112,6 +1320,7 @@ async function loadBookingDetail(id) {
       ['detail.assigned', formatDate(b.assignedAt, locale)],
       ['detail.finished', formatDate(b.finishedAt, locale)],
       ['detail.cancelled', formatDate(b.cancelledAt, locale)],
+      ['detail.operatorNote', b.operatorNote || ''],
     ];
     const shown = rows.filter(([, v]) => v !== '' && v != null);
     const legend = t(b.hasDestination ? 'history.legendBoth' : 'history.legendGps');
@@ -1182,6 +1391,7 @@ async function importToken() {
   }
   /** @type {Session} */
   const session = { ...exportableSession(parsed), token_type: parsed.token_type || 'bearer' };
+  stopActiveChecks(); // the previous account's offers must not stay on screen
   state.session = session;
   writeJson(KEYS.session, session);
   leaveTrip(); // the previous account's booking must not keep polling
@@ -1192,8 +1402,7 @@ async function importToken() {
   } catch {
     session.user = null; // the token may be invalid: the booking view will show errors on use
   }
-  showBooking();
-  resumeActiveBooking();
+  enterBooking();
 }
 
 // ---------- language ----------
@@ -1275,11 +1484,19 @@ function init() {
   // A permission changed in the browser settings shows on the button when the passenger comes back.
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && renderAlertsButton());
 
+  // Coming back to the tab: a booking may have been made by phone or elsewhere meanwhile.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && state.session && !tripBusy()) checkActiveBookings();
+  });
+  // Another tab of this site booked or followed a taxi: follow it here too.
+  window.addEventListener('storage', (e) => {
+    if (e.key === KEYS.activeBooking && e.newValue && state.session) resumeActiveBooking();
+  });
+
   const saved = readJson(KEYS.session);
   if (saved?.access_token) {
     state.session = saved;
-    showBooking();
-    resumeActiveBooking();
+    enterBooking();
   } else {
     showLogin();
   }

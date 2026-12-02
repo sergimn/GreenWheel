@@ -1,7 +1,7 @@
 // The taxi API's responses, turned into objects with clear names. The API mixes Catalan, Spanish and
 // a few typos (priceStimate, bagagge); only this file knows its field names, the UI reads the
 // normalized shapes below.
-import { hasPlannedRoute } from './format.js';
+import { hasPlannedRoute, isVagueAddress } from './format.js';
 
 /** Booking status codes, as the official app names them. */
 export const STATUS = Object.freeze({
@@ -59,15 +59,17 @@ export const TAXI_PROFILE_ID = 0;
  *
  * @typedef {{ services: Service[], route: RouteInfo }} Estimate
  *
- * @typedef {object} Booking  a booking, from GET /booking/{id} or the history list
+ * @typedef {object} Booking  a booking, from GET /booking/{id}, the history list or the active list
  * @property {number | string} id
  * @property {number | null} status  see STATUS
- * @property {string | null} date
+ * @property {string | null} date  when the taxi is wanted (now, for an immediate trip)
  * @property {I18nText | null} serviceName
  * @property {string | null} originAddress
  * @property {[number, number] | null} pickup  [lat, lng] of the pickup, or null when the API sends none
  * @property {string | null} destinationAddress
  * @property {boolean} hasDestination  false when the passenger gave no destination
+ * @property {boolean} hasExactDestination  false also when the destination is only a city, like "bcn, España"
+ * @property {[number, number] | null} dropoff  [lat, lng] of the destination, or null when the passenger gave none
  * @property {string | null} plannedRoute  WKT, or null when the passenger gave no destination
  * @property {string | null} tracking  WKT of the real GPS trail
  * @property {{ min: number | string, max: number | string } | null} estimatedPrice
@@ -78,12 +80,14 @@ export const TAXI_PROFILE_ID = 0;
  * @property {string | null} realDuration
  * @property {string} vehicle  "brand · plate", or empty
  * @property {string | null} vehicleMake  make and model as one text, e.g. "Toyota Corolla Sedan"
- * @property {string | null} plate  as the API sends it, e.g. "6754MSX"
+ * @property {string | null} plate  as the API sends it, e.g. "1234BCD"
  * @property {string | null} createdAt
  * @property {number | null} paymentMethod  see PAYMENT
  * @property {string | null} assignedAt
  * @property {string | null} finishedAt
  * @property {string | null} cancelledAt
+ * @property {string | null} operatorNote  free text the phone operator wrote when taking the booking, such as
+ *   a delay warning. Plain text from the API: never parse it or treat it as an arrival time.
  */
 
 /** @param {any} raw @returns {Service} */
@@ -122,18 +126,21 @@ function statusCode(v) {
   return Number.isFinite(n) ? n : null;
 }
 
-// The API sends coordinates as strings, x = longitude and y = latitude.
+// The API sends coordinates as strings, x = longitude and y = latitude. 0,0 (in the sea off Africa)
+// means the point was never set, e.g. a phone booking the operator didn't place on the map.
 /** @param {any} x @param {any} y @returns {[number, number] | null} */
 function latLng(x, y) {
   if (x == null || y == null || x === '' || y === '') return null;
   const lat = Number(y);
   const lng = Number(x);
-  return Number.isFinite(lat) && Number.isFinite(lng) ? [lat, lng] : null;
+  return Number.isFinite(lat) && Number.isFinite(lng) && (lat || lng) ? [lat, lng] : null;
 }
 
 /** @param {any} raw @returns {Booking} */
 export function normalizeBooking(raw) {
   const b = raw || {};
+  const hasDestination = hasPlannedRoute(b);
+  const note = typeof b.observacions === 'string' ? b.observacions.trim() : '';
   return {
     id: b.id,
     // The status comes as "status" in some responses and "estat" in others.
@@ -143,8 +150,10 @@ export function normalizeBooking(raw) {
     originAddress: b.origenAddress || null,
     pickup: latLng(b.origenX, b.origenY),
     destinationAddress: b.destiAddress || null,
-    hasDestination: hasPlannedRoute(b),
-    plannedRoute: hasPlannedRoute(b) ? b.recorregutEstimat || null : null,
+    hasDestination,
+    hasExactDestination: hasDestination && !isVagueAddress(b.destiAddress),
+    dropoff: hasDestination ? latLng(b.destiX, b.destiY) : null,
+    plannedRoute: hasDestination ? b.recorregutEstimat || null : null,
     tracking: b.tracking || null,
     estimatedPrice: b.importEstimatMin != null ? { min: b.importEstimatMin, max: b.importEstimatMax } : null,
     finalPrice: positive(b.import),
@@ -160,7 +169,28 @@ export function normalizeBooking(raw) {
     assignedAt: b.dataAssignacio || null,
     finishedAt: b.dataFinalitzacio || null,
     cancelledAt: b.dataCancelacio || null,
+    operatorNote: note || null,
   };
+}
+
+/**
+ * True once a taxi has been assigned and the trip is not over yet.
+ * @param {Pick<Booking, 'status' | 'assignedAt'>} b
+ */
+export function isTaxiAssigned(b) {
+  if (isFinalStatus(b.status)) return false;
+  return Boolean(b.assignedAt) || (b.status != null && b.status >= STATUS.ON_THE_WAY);
+}
+
+/**
+ * GET /booking/user/{id}/active: the user's bookings that have not ended, from any channel (this app, the
+ * official app, or a phone call). Each entry only has the id, status, date, addresses and service name;
+ * GET /booking/{id} has the rest. Active bookings are not in the history until they end.
+ * @param {any} raw @returns {Booking[]}
+ */
+export function normalizeActiveBookings(raw) {
+  const list = Array.isArray(raw) ? raw : raw?.booking || [];
+  return list.map(normalizeBooking).filter((/** @type {Booking} */ b) => b.id != null && !isFinalStatus(b.status));
 }
 
 /** GET /booking-rent/user/{id}. @param {any} raw @returns {Booking[]} */
