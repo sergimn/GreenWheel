@@ -109,6 +109,7 @@ test('normalizeBooking: renames the API fields', () => {
     tracking: 'LINESTRING(2 41, 2.5 41.5)',
     estimatedPrice: { min: 10, max: 12 },
     finalPrice: '11.20',
+    amountCharged: 11.2,
     estimatedDistance: '4.1',
     estimatedDuration: '12 min',
     realDistance: null,
@@ -244,6 +245,13 @@ test('normalizeBooking: the creation time', () => {
 test('normalizeBooking: a zero final price is no final price', () => {
   assert.equal(normalizeBooking({ import: 0 }).finalPrice, null);
   assert.equal(normalizeBooking({ import: '0.00' }).finalPrice, null);
+});
+
+test('normalizeBooking: amountCharged keeps a zero, and is null when the API sends none', () => {
+  assert.equal(normalizeBooking({ import: 0 }).amountCharged, 0);
+  assert.equal(normalizeBooking({ import: '12.95' }).amountCharged, 12.95);
+  assert.equal(normalizeBooking({}).amountCharged, null);
+  assert.equal(normalizeBooking({ import: null }).amountCharged, null);
 });
 
 test('normalizeHistory: reads the booking list, and nothing from an empty response', () => {

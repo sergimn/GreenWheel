@@ -253,6 +253,18 @@ button.primary {
   border: 0;
 }
 
+/* Right under the headline: the search so far, or why no taxi came. */
+.trip-wait,
+.no-taxi {
+  margin-top: -8px;
+}
+.trip-wait p {
+  margin: 0 0 4px;
+}
+.wait-time {
+  font-variant-numeric: tabular-nums;
+}
+
 .results {
   margin: 8px 0;
   display: flex;

@@ -73,7 +73,8 @@ export const TAXI_PROFILE_ID = 0;
  * @property {string | null} plannedRoute  WKT, or null when the passenger gave no destination
  * @property {string | null} tracking  WKT of the real GPS trail
  * @property {{ min: number | string, max: number | string } | null} estimatedPrice
- * @property {number | string | null} finalPrice
+ * @property {number | string | null} finalPrice  null until the trip is paid (the API sends 0 before)
+ * @property {number | null} amountCharged  the API's import as a number, 0 included: 0 after a no-taxi cancel
  * @property {number | string | null} estimatedDistance
  * @property {string | null} estimatedDuration
  * @property {number | string | null} realDistance
@@ -81,7 +82,7 @@ export const TAXI_PROFILE_ID = 0;
  * @property {string} vehicle  "brand · plate", or empty
  * @property {string | null} vehicleMake  make and model as one text, e.g. "Toyota Corolla Sedan"
  * @property {string | null} plate  as the API sends it, e.g. "1234BCD"
- * @property {string | null} createdAt
+ * @property {string | null} createdAt  when the booking was made
  * @property {number | null} paymentMethod  see PAYMENT
  * @property {string | null} assignedAt
  * @property {string | null} finishedAt
@@ -157,6 +158,7 @@ export function normalizeBooking(raw) {
     tracking: b.tracking || null,
     estimatedPrice: b.importEstimatMin != null ? { min: b.importEstimatMin, max: b.importEstimatMax } : null,
     finalPrice: positive(b.import),
+    amountCharged: b.import == null || b.import === '' || !Number.isFinite(+b.import) ? null : +b.import,
     estimatedDistance: b.distanciaEstimada || null,
     estimatedDuration: b.duradaEstimada || null,
     realDistance: positive(b.realDistance),
