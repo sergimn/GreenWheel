@@ -64,6 +64,62 @@ test('signed in: the history lists past trips and shows their details', async ({
   await expect(page.locator('#trip-map .leaflet-overlay-pane path')).toHaveCount(4); // 2 lines, start and end;
 });
 
+test('signed in: a failed poll keeps the last status and says how old it is', async ({ page, pageErrors }) => {
+  // Paused, so only runFor moves time and the ages below are exact.
+  await page.clock.install({ time: new Date('2026-12-01T10:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-12-01T10:00:01Z'));
+  await signIn(page);
+  await page.addInitScript(() => {
+    localStorage.setItem('gw-active-booking', JSON.stringify({ id: '902', userId: 42 }));
+  });
+  const replies = ['ok', 'down', 'down', 'down', 'ok', 'ok'];
+  let calls = 0;
+  await page.route('**/api/booking/902', (route) => {
+    const reply = replies[calls++] ?? 'ok';
+    if (reply === 'down') return route.fulfill({ status: 503, json: { error: 'down' } });
+    return route.fulfill({ json: { id: 902, estat: 2, marca: 'Toyota', matricula: '1234ABC' } });
+  });
+  const status = page.locator('#booking-status');
+  const freshness = page.locator('#booking-freshness');
+  try {
+    await page.goto('/');
+    await expect(status).toHaveText('Taxi assignat. Localitzant-lo… — Toyota · 1234ABC');
+    await expect(freshness).toBeHidden();
+
+    await page.clock.runFor(8000);
+    await expect.poll(() => calls).toBe(2);
+    await expect(status).toHaveText('Taxi assignat. Localitzant-lo… — Toyota · 1234ABC');
+    await expect(freshness).toHaveText('Actualitzat fa 8 s');
+    await page.clock.runFor(3000); // the age counts up between polls
+    await expect(freshness).toHaveText('Actualitzat fa 11 s');
+
+    // Backoff: the first error waits 8 s like a success, the second one 16 s.
+    await page.clock.runFor(5000);
+    await expect.poll(() => calls).toBe(3);
+    await expect(freshness).toHaveText('Actualitzat fa 16 s');
+    await page.clock.runFor(15_000);
+    await page.waitForTimeout(300); // a request fired too early would arrive here
+    expect(calls).toBe(3);
+    await page.clock.runFor(1000);
+    await expect.poll(() => calls).toBe(4);
+    await expect(freshness).toHaveText('Actualitzat fa 32 s');
+    await expect(status).toHaveText('Taxi assignat. Localitzant-lo… — Toyota · 1234ABC');
+
+    // The network coming back polls at once, and a good reply hides the line.
+    await page.evaluate(() => globalThis.dispatchEvent(new Event('online')));
+    await expect.poll(() => calls).toBe(5);
+    await expect(freshness).toBeHidden();
+
+    // So does the tab becoming visible again.
+    await page.evaluate(() => globalThis.document.dispatchEvent(new Event('visibilitychange')));
+    await expect.poll(() => calls).toBe(6);
+  } finally {
+    // The browser logs each 503 response as a console error; only those are expected here.
+    const expected = (/** @type {string} */ e) => e.includes('the server responded with a status of 503');
+    pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((e) => !expected(e)));
+  }
+});
+
 // A booking left active by an earlier visit is picked up and tracked. The answers to its polls are
 // changed between ticks, and the page clock skips the 8 s waits.
 test('live booking: phases, steps and screen-reader announcements', async ({ page }) => {
