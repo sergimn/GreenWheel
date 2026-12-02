@@ -33,6 +33,7 @@ import {
 import { isFinalStatus, normalizeBooking, normalizeEstimate, normalizeHistory, pickText } from './lib/model.js';
 import { createPoller } from './lib/poller.js';
 import { KEYS, readItem, readJson, removeItem, writeItem, writeJson } from './lib/storage.js';
+import { phaseStep, stepStates, tripStatus } from './lib/trip.js';
 import { addOsmTiles, BARCELONA, clearTracking, drawRoute, drawTracking, drawTripMap, noTracking } from './map.js';
 import { setSignedIn, showView } from './views.js';
 
@@ -44,6 +45,8 @@ import { setSignedIn, showView } from './views.js';
 
 const CFG = window.GW_CONFIG || {};
 const CLIENT_ID = CFG.clientId || 'app';
+// Screen-reader announcements are emptied after this, so an old one is never read again later.
+const ANNOUNCE_CLEAR_MS = 5000;
 
 const state = {
   /** @type {Session | null} */
@@ -62,6 +65,11 @@ const state = {
   selectedService: null,
   /** @type {string | number | null} */
   bookingId: null,
+  /** @type {import('./lib/trip.js').Phase | null} the live booking's phase as last shown */
+  phase: null,
+  cancelling: false, // PUT /booking/{id}/cancel sent, no answer yet: polling is stopped
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  announceTimer: undefined,
   /** @type {import('./lib/poller.js').Poller | null} follows the active booking */
   poller: null,
   /** @type {ReturnType<typeof setInterval> | null} keeps "Actualitzat fa …" current */
@@ -484,14 +492,58 @@ function setTripLocked(locked, { keepQuote = false } = {}) {
 }
 
 // Stops tracking on this page and frees the form, without forgetting the stored booking.
-function leaveTrip() {
+/** @param {{ keepStatus?: boolean }} [options] keepStatus: leave the last headline and steps on screen */
+function leaveTrip({ keepStatus = false } = {}) {
   stopPolling();
   state.bookingId = null;
+  state.phase = null;
   state.tracking = clearTracking(state.tracking);
   $('#cancel-btn').classList.add('hidden');
-  $('#booking-status').textContent = '';
+  if (!keepStatus) {
+    setBookingStatus('', { silent: true });
+    announce('', false);
+    renderSteps(-1);
+  }
   showPaymentLink(null);
   setTripLocked(false);
+}
+
+// The live booking's headline. It is written only when its text changes, and each change is
+// announced once to screen readers: urgent ones (the taxi is here, the trip ended) at once, the rest
+// politely. Polling rewrites the same text every few seconds, which must not be re-announced.
+/** @param {string} text @param {{ urgent?: boolean, silent?: boolean }} [options] */
+function setBookingStatus(text, { urgent = false, silent = false } = {}) {
+  const line = $('#booking-status');
+  if (line.textContent === text) return;
+  line.textContent = text;
+  announce(silent ? '' : text, urgent);
+}
+
+// Puts text in one of the two live regions and empties both soon after. Empty text just empties
+// them, so nothing from a trip that ended (or another account's) can be read out later.
+/** @param {string} text @param {boolean} urgent */
+function announce(text, urgent) {
+  clearTimeout(state.announceTimer);
+  const polite = $('#booking-announce');
+  const assertive = $('#booking-alert');
+  polite.textContent = '';
+  assertive.textContent = '';
+  if (!text) return;
+  (urgent ? assertive : polite).textContent = text;
+  state.announceTimer = setTimeout(() => announce('', false), ANNOUNCE_CLEAR_MS);
+}
+
+// The stepper under the headline: done steps, the current one, hidden when it doesn't apply.
+/** @param {number} current index in STEPS, or -1 to hide the stepper */
+function renderSteps(current) {
+  const list = $('#trip-steps');
+  list.classList.toggle('hidden', current < 0);
+  const states = stepStates(current);
+  list.querySelectorAll('li').forEach((/** @type {HTMLElement} */ li, /** @type {number} */ i) => {
+    li.classList.toggle('done', states.at(i) === 'done');
+    if (states.at(i) === 'current') li.setAttribute('aria-current', 'step');
+    else li.removeAttribute('aria-current');
+  });
 }
 
 // The 3DS2 link has its own line, so status updates from polling don't remove it.
@@ -511,10 +563,8 @@ function showPaymentLink(url) {
 
 // The trip is over: forget it and free the form for a new one. The last status line stays.
 function endTrip() {
-  const status = $('#booking-status').textContent;
   removeItem(KEYS.activeBooking);
-  leaveTrip();
-  $('#booking-status').textContent = status;
+  leaveTrip({ keepStatus: true });
 }
 
 // Picks up tracking of this user's booking from a previous visit or sign-in.
@@ -614,7 +664,8 @@ async function createBooking() {
   // Lock before sending, so the trip can't change and a second booking can't start meanwhile.
   state.bookingInFlight = true;
   setTripLocked(true);
-  $('#booking-status').textContent = t('booking.sending');
+  renderSteps(-1);
+  setBookingStatus(t('booking.sending'));
   const userId = state.session.userId;
   // Signed out, or another session imported, while the request was out.
   const sessionChanged = () => String(state.session?.userId) !== String(userId);
@@ -626,14 +677,14 @@ async function createBooking() {
     if (sessionChanged()) return refreshEstimateButton();
     state.bookingId = res.serviceId;
     setTripLocked(true);
-    $('#booking-status').textContent = t('booking.created', { id: res.serviceId });
+    setBookingStatus(t('booking.created', { id: res.serviceId }));
     if (res.payment3ds2 && res.url3ds2) showPaymentLink(res.url3ds2);
     startPolling(); // also after 3DS2, so a failed or abandoned payment (status 55) frees the form
     $('#cancel-btn').classList.remove('hidden');
   } catch (err) {
     state.bookingInFlight = false;
     if (sessionChanged()) return refreshEstimateButton();
-    $('#booking-status').textContent = '';
+    setBookingStatus('', { silent: true });
     setTripLocked(false, { keepQuote: true });
     $('#book-btn').classList.remove('hidden');
     $('#book-btn').disabled = false;
@@ -644,11 +695,13 @@ async function createBooking() {
   }
 }
 
-// Shows one poll's reply: the status line and the taxi on the map. Ends the trip at a final status.
+// Shows one reading of the live booking: headline, steps and the taxi on the map.
 /** @param {import('./lib/model.js').Booking} b */
 function applyBooking(b) {
-  $('#booking-status').textContent =
-    t('booking.status', { status: statusLabel(b.status) }) + (b.vehicle ? ` — ${b.vehicle}` : '');
+  const { phase, text, urgent } = tripStatus(b, state.phase);
+  state.phase = phase;
+  setBookingStatus(text, { urgent });
+  renderSteps(phaseStep(phase));
   state.tracking = drawTracking(state.map, state.tracking, b.tracking);
   if (isFinalStatus(b.status)) endTrip();
 }
@@ -684,7 +737,8 @@ function startPolling() {
       const status = /** @type {any} */ (err).status;
       if (status === 403 || status === 404) {
         // This account can't read the booking, so it can't track or cancel it either.
-        $('#booking-status').textContent = t('booking.notFound');
+        setBookingStatus(t('booking.notFound'));
+        renderSteps(-1);
         endTrip();
         return;
       }
@@ -709,18 +763,38 @@ function pollIfVisible() {
 }
 
 async function cancelBooking() {
-  if (!state.bookingId) return;
+  if (!state.bookingId || state.cancelling) return;
   if (!confirm(t('booking.confirmCancel'))) return;
+  const id = String(state.bookingId);
+  // Signed out or switched account while the request was out. (A booking made here holds the id
+  // as the API returned it, a resumed one as a string, so they are compared as strings.)
+  const movedOn = () => String(state.bookingId) !== id;
+  // No polls while the cancel is out: one answering meanwhile would show the cancellation as
+  // "no taxi", then this one again.
+  state.cancelling = true;
+  stopPolling();
   try {
-    await api.request(`/booking/${encodeURIComponent(state.bookingId)}/cancel`, {
+    await api.request(`/booking/${encodeURIComponent(id)}/cancel`, {
       method: 'PUT',
       body: {},
       query: { clientId: CLIENT_ID },
     });
+    if (movedOn()) {
+      // Forget the booking, and leave the screen to whoever is using it now.
+      if (parseActiveBooking(readItem(KEYS.activeBooking))?.id === id) removeItem(KEYS.activeBooking);
+      return;
+    }
     endTrip();
-    $('#booking-status').textContent = t('booking.cancelled');
+    renderSteps(-1);
+    setBookingStatus(t('booking.cancelled'), { urgent: true });
   } catch (err) {
+    if (movedOn()) return;
     setError('booking-error', t('booking.cancelFailed', { error: errorText(err) }));
+    // Still booked: follow it again from a fresh poll, so what changed meanwhile is shown.
+    state.cancelling = false;
+    startPolling();
+  } finally {
+    state.cancelling = false;
   }
 }
 

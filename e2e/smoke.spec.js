@@ -1,4 +1,4 @@
-import { API, expect, signIn, test } from './fixtures.js';
+import { API, expect, SESSION, signIn, test } from './fixtures.js';
 
 test.afterEach(({ pageErrors, unexpected }) => {
   expect(pageErrors, 'console errors').toEqual([]);
@@ -83,12 +83,12 @@ test('signed in: a failed poll keeps the last status and says how old it is', as
   const freshness = page.locator('#booking-freshness');
   try {
     await page.goto('/');
-    await expect(status).toHaveText('Estat: En camí — Toyota · 1234ABC');
+    await expect(status).toHaveText('Taxi assignat. Localitzant-lo… — Toyota · 1234ABC');
     await expect(freshness).toBeHidden();
 
     await page.clock.runFor(8000);
     await expect.poll(() => calls).toBe(2);
-    await expect(status).toHaveText('Estat: En camí — Toyota · 1234ABC');
+    await expect(status).toHaveText('Taxi assignat. Localitzant-lo… — Toyota · 1234ABC');
     await expect(freshness).toHaveText('Actualitzat fa 8 s');
     await page.clock.runFor(3000); // the age counts up between polls
     await expect(freshness).toHaveText('Actualitzat fa 11 s');
@@ -103,7 +103,7 @@ test('signed in: a failed poll keeps the last status and says how old it is', as
     await page.clock.runFor(1000);
     await expect.poll(() => calls).toBe(4);
     await expect(freshness).toHaveText('Actualitzat fa 32 s');
-    await expect(status).toHaveText('Estat: En camí — Toyota · 1234ABC');
+    await expect(status).toHaveText('Taxi assignat. Localitzant-lo… — Toyota · 1234ABC');
 
     // The network coming back polls at once, and a good reply hides the line.
     await page.evaluate(() => globalThis.dispatchEvent(new Event('online')));
@@ -118,4 +118,219 @@ test('signed in: a failed poll keeps the last status and says how old it is', as
     const expected = (/** @type {string} */ e) => e.includes('the server responded with a status of 503');
     pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((e) => !expected(e)));
   }
+});
+
+// A booking left active by an earlier visit is picked up and tracked. The answers to its polls are
+// changed between ticks, and the page clock skips the 8 s waits.
+test('live booking: phases, steps and screen-reader announcements', async ({ page }) => {
+  const id = 777;
+  let live = { id, estat: 1, origenX: '2.1404', origenY: '41.3790', origenAddress: 'Estació de Sants' };
+  await page.clock.install();
+  await signIn(page);
+  await page.addInitScript(
+    (active) => {
+      localStorage.setItem('gw-active-booking', JSON.stringify(active));
+    },
+    { id: String(id), userId: SESSION.userId },
+  );
+  await page.route(`**/api/booking/${id}`, (route) => route.fulfill({ json: live }));
+  await page.goto('/');
+
+  const status = page.locator('#booking-status');
+  const steps = page.getByRole('list', { name: 'Progrés de la reserva' });
+  await expect(status).toHaveText('Cercant un taxi');
+  await expect(steps.locator('[aria-current="step"]')).toHaveText('Cercant');
+  await expect(page.locator('#booking-announce')).toHaveText('Cercant un taxi');
+
+  // Assigned, and the taxi's last point is about 20 m from the pickup.
+  live = {
+    ...live,
+    estat: 2,
+    dataAssignacio: '2026-12-01T10:00:00Z',
+    marca: 'Toyota',
+    matricula: '1234ABC',
+    tracking: 'LINESTRING(2.1392 41.3784,2.1402 41.3789)',
+  };
+  await page.clock.runFor(8000);
+  await expect(status).toHaveText('El taxi està arribant — Toyota · 1234ABC');
+  await expect(steps.locator('[aria-current="step"]')).toHaveText('Assignat');
+  await expect(steps.locator('li.done')).toHaveText(['Cercant']);
+  await expect(page.locator('#booking-alert')).toHaveText('El taxi està arribant — Toyota · 1234ABC');
+  await expect(page.locator('.car-icon')).toBeVisible();
+
+  live = { ...live, estat: 5 };
+  await page.clock.runFor(8000);
+  await expect(status).toHaveText('Trajecte finalitzat — Toyota · 1234ABC');
+  await expect(steps.locator('li.done')).toHaveCount(5);
+  await expect(steps.locator('[aria-current="step"]')).toHaveCount(0);
+  await expect(page.locator('#cancel-btn')).toBeHidden();
+});
+
+test('live booking: no taxi assigned', async ({ page }) => {
+  const id = 778;
+  let live = { id, estat: 1 };
+  await page.clock.install();
+  await signIn(page);
+  await page.addInitScript(
+    (active) => {
+      localStorage.setItem('gw-active-booking', JSON.stringify(active));
+    },
+    { id: String(id), userId: SESSION.userId },
+  );
+  await page.route(`**/api/booking/${id}`, (route) => route.fulfill({ json: live }));
+  await page.goto('/');
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+
+  // What the API sent when no taxi was free: status 6, never assigned, no reason.
+  live = { id, estat: 6, dataAssignacio: null, motiuCancelacio: null };
+  await page.clock.runFor(8000);
+  const text = "No s'ha assignat cap taxi. La reserva s'ha cancel·lat.";
+  await expect(page.locator('#booking-status')).toHaveText(text);
+  await expect(page.locator('#booking-alert')).toHaveText(text);
+  await expect(page.locator('#trip-steps')).toBeHidden();
+  await expect(page.locator('#estimate-btn')).toBeVisible();
+});
+
+/** Starts the page tracking booking `id`, whose polls are answered by `answer()`. */
+async function trackBooking(page, id, answer) {
+  await page.clock.install();
+  await signIn(page);
+  await page.addInitScript(
+    (active) => {
+      localStorage.setItem('gw-active-booking', JSON.stringify(active));
+    },
+    { id: String(id), userId: SESSION.userId },
+  );
+  await page.route(`**/api/booking/${id}`, (route) =>
+    route.request().method() === 'GET' ? route.fulfill({ json: answer() }) : route.fallback(),
+  );
+  await page.goto('/');
+}
+
+test('live booking: an unchanged status is announced once, not on every poll', async ({ page }) => {
+  await trackBooking(page, 779, () => ({ id: 779, estat: 1 }));
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+  // Runs in the page: records every text that appears in either live region.
+  await page.evaluate(() => {
+    const page = globalThis;
+    page.announced = [];
+    const regions = ['#booking-announce', '#booking-alert'].map((s) => page.document.querySelector(s));
+    const seen = new page.MutationObserver(() => {
+      for (const r of regions) if (r.textContent) page.announced.push(r.textContent);
+    });
+    for (const r of regions) seen.observe(r, { childList: true, characterData: true, subtree: true });
+  });
+  await page.clock.runFor(8000);
+  await page.clock.runFor(8000);
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+  expect(await page.evaluate(() => globalThis.announced)).toEqual([]);
+  // And the earlier announcement has been emptied, so it can't be read out again later.
+  await expect(page.locator('#booking-announce')).toHaveText('');
+});
+
+test('live booking: signing out leaves nothing of the trip for screen readers', async ({ page }) => {
+  await trackBooking(page, 780, () => ({ id: 780, estat: 3, marca: 'Toyota', matricula: '1234ABC' }));
+  await expect(page.locator('#booking-alert')).toHaveText('El taxi és a la porta — Toyota · 1234ABC');
+  await page.locator('#logout-btn').click();
+  await expect(page.locator('#login-view')).toBeVisible();
+  await expect(page.locator('#booking-alert')).toHaveText('');
+  await expect(page.locator('#booking-announce')).toHaveText('');
+  await expect(page.locator('#booking-status')).toHaveText('');
+  await expect(page.locator('#trip-steps')).toBeHidden();
+});
+
+test('live booking: cancelling from this page says so once, and no poll shows it as "no taxi"', async ({ page }) => {
+  let cancelled = false;
+  let polls = 0;
+  let release = () => {};
+  const held = new Promise((resolve) => (release = resolve));
+  await trackBooking(page, 781, () => {
+    polls++;
+    return { id: 781, estat: cancelled ? 6 : 1 };
+  });
+  await page.route('**/api/booking/781/cancel**', async (route) => {
+    cancelled = true; // the server has cancelled it: polls now answer status 6
+    await held;
+    await route.fulfill({ json: {} });
+  });
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.locator('#cancel-btn').click();
+  await expect.poll(() => cancelled).toBe(true);
+
+  // Polls would answer status 6 now, and show "no taxi". None is sent while the cancel is out, not
+  // even when the network comes back.
+  const sent = polls;
+  await page.clock.runFor(16000);
+  await page.evaluate(() => globalThis.dispatchEvent(new Event('online')));
+  await page.waitForTimeout(300); // a poll sent anyway would arrive here
+  expect(polls).toBe(sent);
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+  await expect(page.locator('#booking-alert')).toHaveText('');
+
+  release();
+  await expect(page.locator('#booking-status')).toHaveText('Reserva cancel·lada.');
+  await expect(page.locator('#booking-alert')).toHaveText('Reserva cancel·lada.');
+  await expect(page.locator('#trip-steps')).toBeHidden();
+  await expect(page.locator('#cancel-btn')).toBeHidden();
+  // Tracking has stopped: a later poll can't turn it into "no taxi".
+  await page.clock.runFor(16000);
+  await expect(page.locator('#booking-status')).toHaveText('Reserva cancel·lada.');
+});
+
+test('live booking: a failed cancel goes back to following the booking', async ({ page, pageErrors }) => {
+  let atDoor = false;
+  let release = () => {};
+  const held = new Promise((resolve) => (release = resolve));
+  const car = { marca: 'Toyota', matricula: '1234ABC' };
+  await trackBooking(page, 783, () => ({ id: 783, estat: atDoor ? 3 : 2, ...car }));
+  await page.route('**/api/booking/783/cancel**', async (route) => {
+    atDoor = true; // the taxi reaches the door while the cancel is out
+    await held;
+    await route.fulfill({ status: 500, json: { error: 'down' } });
+  });
+  const status = page.locator('#booking-status');
+  try {
+    await expect(status).toHaveText('Taxi assignat. Localitzant-lo… — Toyota · 1234ABC');
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.locator('#cancel-btn').click();
+    await expect.poll(() => atDoor).toBe(true);
+    await page.clock.runFor(8000);
+    await expect(status).toHaveText('Taxi assignat. Localitzant-lo… — Toyota · 1234ABC');
+
+    // The cancel fails: a poll goes out at once and shows what changed meanwhile.
+    release();
+    await expect(page.locator('#booking-error')).toContainText("No s'ha pogut cancel·lar");
+    await expect(status).toHaveText('El taxi és a la porta — Toyota · 1234ABC');
+    await expect(page.locator('#booking-alert')).toHaveText('El taxi és a la porta — Toyota · 1234ABC');
+    await expect(page.locator('#booking-freshness')).toBeHidden();
+    await expect(page.locator('#cancel-btn')).toBeVisible();
+  } finally {
+    // The browser logs the 500 response as a console error; only that one is expected here.
+    const expected = (/** @type {string} */ e) => e.includes('the server responded with a status of 500');
+    pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((e) => !expected(e)));
+  }
+});
+
+test('live booking: a cancel that answers after signing out changes nothing on screen', async ({ page }) => {
+  let release = () => {};
+  const held = new Promise((resolve) => (release = resolve));
+  let reached = false;
+  await trackBooking(page, 782, () => ({ id: 782, estat: 1 }));
+  await page.route('**/api/booking/782/cancel**', async (route) => {
+    reached = true;
+    await held;
+    await route.fulfill({ json: {} });
+  });
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.locator('#cancel-btn').click();
+  await expect.poll(() => reached).toBe(true);
+  await page.locator('#logout-btn').click();
+  await expect(page.locator('#login-view')).toBeVisible();
+
+  release();
+  await expect.poll(() => page.evaluate(() => globalThis.localStorage.getItem('gw-active-booking'))).toBe(null);
+  await expect(page.locator('#booking-status')).toHaveText('');
+  await expect(page.locator('#booking-alert')).toHaveText('');
 });
