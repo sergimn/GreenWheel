@@ -11,7 +11,9 @@ import {
   METRO_BOX,
   mergeSearchHits,
   nominatimSearchUrl,
+  parseActiveBooking,
   parseLineString,
+  quoteMatches,
   resolveLocale,
   shortAddress,
 } from './lib/format.js';
@@ -52,7 +54,18 @@ const state = {
   map: null,
   markers: {},
   routeLine: null,
+  quote: null, // { origin, destination }: the points the shown prices were asked for
+  estimateSeq: 0, // bumped whenever the quote is reset, so a late estimate is dropped
+  searchSeq: { origin: 0, destination: 0 }, // same idea for address searches
+  pickSeq: { origin: 0, destination: 0 }, // and for map clicks and geolocation waiting on an address
+  bookingInFlight: false, // POST /booking sent, no answer yet
+  searchTimers: {},
 };
+
+// True while a booking is being sent or is active: the trip can't be changed then.
+const tripBusy = () => Boolean(state.bookingId || state.bookingInFlight);
+
+const DEFAULT_HINT = 'Tria origen i destinació: escriu una adreça, fes clic al mapa o fes servir la teva ubicació.';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -191,6 +204,7 @@ async function finishLogin(tokens) {
   }
   saveSession(session);
   showBooking();
+  resumeActiveBooking();
 }
 
 async function onSmsSend(e) {
@@ -242,7 +256,7 @@ async function onPasswordLogin(e) {
 }
 
 function logout() {
-  stopPolling();
+  leaveTrip(); // the stored booking stays, so the same user picks it up again after signing in
   state.session = null;
   clearSession();
   showLogin();
@@ -290,21 +304,86 @@ function initMap() {
   state.map.on('click', async (e) => {
     if (!state.pickMode) return;
     const kind = state.pickMode;
-    state.pickMode = null;
+    setPickMode(null);
     const { lat, lng } = e.latlng;
+    const token = ++state.pickSeq[kind];
+    resetQuote(); // the shown prices are for the point being replaced
+    $('#map-hint').textContent = "Buscant l'adreça…";
     const address = await reverseGeocode(lat, lng);
+    // Dropped if the field was changed meanwhile, a booking started, or the user signed out.
+    if (token !== state.pickSeq[kind] || tripBusy() || !state.session) return;
     setPoint(kind, { lat, lng, address });
-    $('#map-hint').textContent = 'Punt seleccionat.';
+    $('#map-hint').textContent = 'Punt seleccionat. Pots arrossegar el marcador per ajustar-lo.';
   });
 }
 
+// kind: 'origin' | 'destination' | null. The next map click sets that point.
+function setPickMode(kind) {
+  state.pickMode = kind;
+  document
+    .querySelectorAll('[data-pick]')
+    .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pick === kind)));
+  $('#map').classList.toggle('picking', Boolean(kind));
+  $('#map-hint').textContent = kind
+    ? `Fes clic al mapa per triar ${kind === 'origin' ? "l'origen" : 'la destinació'}. Esc per cancel·lar.`
+    : DEFAULT_HINT;
+}
+
 function setPoint(kind, { lat, lng, address }) {
+  state.pickSeq[kind]++;
   // x = longitude, y = latitude (the official app sends them as strings)
   state[kind] = { x: String(lng), y: String(lat), address: address || `${lat.toFixed(5)}, ${lng.toFixed(5)}` };
   document.querySelector(`[name="${kind}"]`).value = state[kind].address;
+  clearResults(kind);
   if (state.markers[kind]) state.markers[kind].remove();
-  state.markers[kind] = L.marker([lat, lng], { title: kind === 'origin' ? 'Origen' : 'Destinació' }).addTo(state.map);
+  const marker = L.marker([lat, lng], {
+    title: kind === 'origin' ? 'Origen' : 'Destinació',
+    draggable: true,
+  }).addTo(state.map);
+  // While the marker is being moved, the shown prices no longer match it.
+  marker.on('dragstart', resetQuote);
+  marker.on('dragend', async () => {
+    // Use the new coordinates straight away, so nothing can be priced or booked for the old ones.
+    const p = marker.getLatLng();
+    setPoint(kind, { lat: p.lat, lng: p.lng, address: null });
+    const point = state[kind];
+    point.addressPending = true; // Reserva waits for the street address
+    const token = state.pickSeq[kind];
+    const moved = await reverseGeocode(p.lat, p.lng);
+    point.addressPending = false;
+    // On a failed lookup the coordinates stay as the address, as for a map click.
+    if (!moved || token !== state.pickSeq[kind] || tripBusy()) return;
+    state[kind].address = moved; // same point, so the prices still apply
+    document.querySelector(`[name="${kind}"]`).value = moved;
+  });
+  state.markers[kind] = marker;
+  resetQuote();
   refreshEstimateButton();
+  if (state.origin && state.destination) getEstimate();
+}
+
+function clearPoint(kind) {
+  state.pickSeq[kind]++;
+  state[kind] = null;
+  if (state.markers[kind]) state.markers[kind].remove();
+  delete state.markers[kind];
+  resetQuote();
+  refreshEstimateButton();
+}
+
+// Drops the prices, the chosen service and the route, so nothing can be booked for old points.
+function resetQuote() {
+  state.estimateSeq++;
+  state.quote = null;
+  state.services = [];
+  state.info = {};
+  state.selectedService = null;
+  if (state.routeLine) state.routeLine.remove();
+  state.routeLine = null;
+  $('#services').innerHTML = '';
+  $('#book-btn').classList.add('hidden');
+  $('#book-btn').disabled = true;
+  setError('booking-error', '');
 }
 
 async function reverseGeocode(lat, lng) {
@@ -328,16 +407,29 @@ async function searchAddress(q) {
 
 // ---------- address search ----------
 
-// Searches the text in one field, so each field has its own lookup.
+const resultsBox = (kind) => document.querySelector(`[data-results="${kind}"]`);
+
+function clearResults(kind) {
+  clearTimeout(state.searchTimers[kind]);
+  state.searchSeq[kind]++; // a search still in flight will not show its results
+  resultsBox(kind).innerHTML = '';
+}
+
+// Searches the text in one field and lists the hits under that field.
 async function searchField(kind) {
-  const results = $('#search-results');
-  results.innerHTML = '';
-  const q = $(`[name="${kind}"]`).value;
-  if (!q.trim()) return;
+  clearTimeout(state.searchTimers[kind]);
+  const results = resultsBox(kind);
+  const input = $(`[name="${kind}"]`);
+  const q = input.value.trim();
+  if (!q) return clearResults(kind);
+  const seq = ++state.searchSeq[kind];
+  results.textContent = 'Cercant…';
   try {
     const hits = await searchAddress(q);
+    if (seq !== state.searchSeq[kind]) return; // the text changed meanwhile
+    results.innerHTML = '';
     if (!hits.length) {
-      results.textContent = 'Cap resultat.';
+      results.textContent = 'Cap resultat. Prova amb una altra adreça o tria el punt al mapa.';
       return;
     }
     for (const h of hits) {
@@ -347,47 +439,200 @@ async function searchField(kind) {
       b.addEventListener('click', () => {
         setPoint(kind, { lat: +h.lat, lng: +h.lon, address: h.display_name });
         state.map.setView([+h.lat, +h.lon], 15);
-        results.innerHTML = '';
+        input.blur(); // closes the phone keyboard so the map is visible
       });
+      b.addEventListener('keydown', (e) => onResultKey(e, kind, b));
       results.appendChild(b);
     }
   } catch (err) {
-    results.textContent = `Error de cerca: ${err.message}`;
+    if (seq === state.searchSeq[kind]) results.textContent = `Error de cerca: ${err.message}`;
   }
 }
 
+// Arrow keys move through the hits, Escape goes back to the field.
+function onResultKey(e, kind, btn) {
+  const input = $(`[name="${kind}"]`);
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    btn.nextElementSibling?.focus();
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    (btn.previousElementSibling || input).focus();
+  } else if (e.key === 'Escape') {
+    clearResults(kind);
+    input.focus();
+  }
+}
+
+function onAddressInput(kind) {
+  const input = $(`[name="${kind}"]`);
+  // The text no longer names the chosen point, so forget the point and its prices.
+  if (state[kind] && input.value !== state[kind].address) clearPoint(kind);
+  else state.pickSeq[kind]++; // a map click or location lookup still running must not overwrite the text
+  clearTimeout(state.searchTimers[kind]);
+  if (input.value.trim().length < 3) {
+    clearResults(kind);
+    return;
+  }
+  // Nominatim allows about one request per second, so wait for a pause in typing.
+  state.searchTimers[kind] = setTimeout(() => searchField(kind), 1000);
+}
+
+function onAddressKey(e, kind) {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    searchField(kind);
+  } else if (e.key === 'ArrowDown') {
+    const first = resultsBox(kind).querySelector('button');
+    if (first) {
+      e.preventDefault();
+      first.focus();
+    }
+  } else if (e.key === 'Escape') {
+    clearResults(kind);
+  }
+}
+
+function useMyLocation() {
+  const box = resultsBox('origin');
+  if (!navigator.geolocation) {
+    box.textContent = 'Aquest navegador no pot donar la ubicació. Escriu l’adreça o tria-la al mapa.';
+    return;
+  }
+  const btn = $('#locate-btn');
+  btn.disabled = true;
+  box.textContent = 'Buscant la teva ubicació…';
+  const token = ++state.pickSeq.origin;
+  resetQuote(); // the shown prices are for the origin being replaced
+  const stale = () => token !== state.pickSeq.origin || tripBusy() || !state.session;
+  navigator.geolocation.getCurrentPosition(
+    async (pos) => {
+      const { latitude: lat, longitude: lng } = pos.coords;
+      const address = await reverseGeocode(lat, lng);
+      btn.disabled = tripBusy();
+      if (stale()) return;
+      setPoint('origin', { lat, lng, address });
+      state.map.setView([lat, lng], 16);
+    },
+    (err) => {
+      btn.disabled = tripBusy();
+      if (stale()) return;
+      box.textContent =
+        err.code === err.PERMISSION_DENIED
+          ? "Has denegat l'accés a la ubicació. Pots activar-lo a la configuració del navegador."
+          : "No s'ha pogut obtenir la ubicació. Torna-ho a provar o escriu l'adreça.";
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+  );
+}
+
 function refreshEstimateButton() {
-  $('#estimate-btn').disabled = !(state.origin && state.destination);
+  $('#estimate-btn').disabled = !(state.origin && state.destination) || tripBusy();
+}
+
+// While a booking is active, the trip can't be changed and a second one can't be started.
+function setTripLocked(locked, { keepQuote = false } = {}) {
+  if (locked) setPickMode(null);
+  for (const kind of ['origin', 'destination']) {
+    if (locked) clearResults(kind);
+    const dragging = state.markers[kind]?.dragging;
+    if (dragging) {
+      if (locked) dragging.disable();
+      else dragging.enable();
+    }
+  }
+  $('#address-form')
+    .querySelectorAll('input, button')
+    .forEach((el) => (el.disabled = locked));
+  $('#services').classList.toggle('locked', locked);
+  if (locked || !keepQuote) $('#book-btn').classList.add('hidden');
+  if (!locked && !keepQuote) resetQuote();
+  refreshEstimateButton();
+  $('#map-hint').textContent = locked
+    ? 'Tens una reserva en curs. Cancel·la-la o espera que acabi per demanar-ne una altra.'
+    : DEFAULT_HINT;
+}
+
+// Stops tracking on this page and frees the form, without forgetting the stored booking.
+function leaveTrip() {
+  stopPolling();
+  state.bookingId = null;
+  clearTripMarkers();
+  $('#cancel-btn').classList.add('hidden');
+  $('#booking-status').textContent = '';
+  showPaymentLink(null);
+  setTripLocked(false);
+}
+
+// The 3DS2 link has its own line, so status updates from polling don't remove it.
+function showPaymentLink(url) {
+  const box = $('#payment-link');
+  box.textContent = '';
+  box.classList.toggle('hidden', !url);
+  if (!url) return;
+  const a = document.createElement('a');
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.textContent = 'obre la pàgina de pagament 3DS2';
+  box.append('Cal confirmar el pagament: ', a);
+}
+
+// The trip is over: forget it and free the form for a new one. The last status line stays.
+function endTrip() {
+  const status = $('#booking-status').textContent;
+  clearActiveBooking();
+  leaveTrip();
+  $('#booking-status').textContent = status;
+}
+
+// Picks up tracking of this user's booking from a previous visit or sign-in.
+function resumeActiveBooking() {
+  const active = readActiveBooking();
+  if (!active || state.bookingId) return;
+  // A booking stored by another account stays for that account.
+  if (active.userId != null && String(active.userId) !== String(state.session?.userId)) return;
+  state.bookingId = active.id;
+  setTripLocked(true);
+  $('#cancel-btn').classList.remove('hidden');
+  startPolling();
 }
 
 // ---------- estimate and booking ----------
 
 async function getEstimate() {
-  setError('booking-error', '');
-  state.selectedService = null;
-  $('#book-btn').classList.add('hidden');
+  if (!state.origin || !state.destination || tripBusy()) return;
+  resetQuote();
+  const seq = state.estimateSeq;
+  const { origin, destination } = state;
   $('#services').textContent = 'Calculant…';
+  $('#estimate-btn').disabled = true;
   try {
     const data = await apiFetch('/booking/data-request', {
       query: {
-        departureX: state.origin.x,
-        departureY: state.origin.y,
-        arrivalX: state.destination.x,
-        arrivalY: state.destination.y,
+        departureX: origin.x,
+        departureY: origin.y,
+        arrivalX: destination.x,
+        arrivalY: destination.y,
         date: new Date().toISOString(),
         metodePagament: 0, // 0 = cash (Efectiu)
         detallMetodePagament: 0,
         immediat: true,
       },
     });
+    if (seq !== state.estimateSeq) return; // the points changed while waiting
     const taxi = (data.groupService || []).find((g) => g.profileId === 0);
     state.services = taxi?.services || [];
     state.info = data.info || {};
+    state.quote = { origin, destination };
     renderServices();
     drawRoute(state.info.wkt);
   } catch (err) {
+    if (seq !== state.estimateSeq) return;
     $('#services').textContent = '';
     setError('booking-error', `No s'han pogut obtenir preus: ${err.message}`);
+  } finally {
+    refreshEstimateButton();
   }
 }
 
@@ -413,6 +658,7 @@ function renderServices() {
 }
 
 function selectService(s, el) {
+  if (tripBusy()) return;
   state.selectedService = s;
   document.querySelectorAll('.service').forEach((n) => n.classList.remove('selected'));
   el.classList.add('selected');
@@ -422,8 +668,13 @@ function selectService(s, el) {
 }
 
 async function createBooking() {
-  if (!state.selectedService) return;
+  if (!state.selectedService || tripBusy()) return;
   setError('booking-error', '');
+  if (!quoteMatches(state.quote, state.origin, state.destination)) {
+    resetQuote();
+    refreshEstimateButton();
+    return setError('booking-error', 'Les adreces han canviat. Torna a calcular els preus.');
+  }
   const s = state.selectedService;
   const body = {
     responseVersion: 1,
@@ -454,25 +705,33 @@ async function createBooking() {
     passatgeTelf: null,
     fixat: false,
   };
-  $('#book-btn').disabled = true;
+  if (state.origin.addressPending || state.destination.addressPending) {
+    return setError('booking-error', "Encara estem buscant l'adreça. Torna-ho a provar en un moment.");
+  }
+  // Lock before sending, so the trip can't change and a second booking can't start meanwhile.
+  state.bookingInFlight = true;
+  setTripLocked(true);
+  $('#booking-status').textContent = 'Enviant la reserva…';
+  const userId = state.session.userId;
+  // Signed out, or another session imported, while the request was out.
+  const sessionChanged = () => String(state.session?.userId) !== String(userId);
   try {
     const res = await apiFetch('/booking', { method: 'POST', body });
+    state.bookingInFlight = false;
+    saveActiveBooking(res.serviceId, userId); // resumed on that user's next sign-in if they left meanwhile
+    if (sessionChanged()) return refreshEstimateButton();
     state.bookingId = res.serviceId;
-    saveActiveBooking(res.serviceId);
-    if (res.payment3ds2 && res.url3ds2) {
-      const a = document.createElement('a');
-      a.href = res.url3ds2;
-      a.target = '_blank';
-      a.rel = 'noopener';
-      a.textContent = 'obre la pàgina de pagament 3DS2';
-      $('#booking-status').textContent = 'Cal confirmar el pagament: ';
-      $('#booking-status').appendChild(a);
-    } else {
-      $('#booking-status').textContent = `Reserva creada (${res.serviceId}).`;
-      startPolling();
-    }
+    setTripLocked(true);
+    $('#booking-status').textContent = `Reserva creada (${res.serviceId}).`;
+    if (res.payment3ds2 && res.url3ds2) showPaymentLink(res.url3ds2);
+    startPolling(); // also after 3DS2, so a failed or abandoned payment (status 55) frees the form
     $('#cancel-btn').classList.remove('hidden');
   } catch (err) {
+    state.bookingInFlight = false;
+    if (sessionChanged()) return refreshEstimateButton();
+    $('#booking-status').textContent = '';
+    setTripLocked(false, { keepQuote: true });
+    $('#book-btn').classList.remove('hidden');
     $('#book-btn').disabled = false;
     const detail = err.data == null ? '' : typeof err.data === 'string' ? err.data : JSON.stringify(err.data);
     setError(
@@ -485,21 +744,25 @@ async function createBooking() {
 function startPolling() {
   stopPolling();
   const tick = async () => {
-    if (!state.bookingId) return;
+    const id = state.bookingId;
+    if (!id) return;
     try {
-      const b = await apiFetch(`/booking/${encodeURIComponent(state.bookingId)}`);
+      const b = await apiFetch(`/booking/${encodeURIComponent(id)}`);
+      if (state.bookingId !== id) return; // the trip ended or changed while waiting
       const code = b?.status ?? b?.estat;
       const vehicle = [b?.marca, b?.matricula].filter(Boolean).join(' · ');
       $('#booking-status').textContent =
         `Estat: ${STATUS_LABELS[code] || `Estat ${code ?? '?'}`}` + (vehicle ? ` — ${vehicle}` : '');
       drawTracking(b?.tracking);
-      if (code === 5 || code === 6 || code === 55) {
-        stopPolling();
-        clearActiveBooking();
-        $('#cancel-btn').classList.add('hidden');
-        setError('booking-error', '');
-      }
+      if (code === 5 || code === 6 || code === 55) endTrip();
     } catch (err) {
+      if (state.bookingId !== id) return;
+      if (err.status === 403 || err.status === 404) {
+        // This account can't read the booking, so it can't track or cancel it either.
+        $('#booking-status').textContent = "No s'ha trobat la reserva en curs.";
+        endTrip();
+        return;
+      }
       $('#booking-status').textContent = `No s'ha pogut consultar l'estat: ${err.message}`;
     }
   };
@@ -509,16 +772,16 @@ function startPolling() {
 
 // The active booking id survives reloads, so tracking can resume (per-browser convenience only).
 const ACTIVE_BOOKING_KEY = 'gw-active-booking';
-function saveActiveBooking(id) {
+function saveActiveBooking(id, userId) {
   try {
-    localStorage.setItem(ACTIVE_BOOKING_KEY, String(id));
+    localStorage.setItem(ACTIVE_BOOKING_KEY, JSON.stringify({ id: String(id), userId }));
   } catch {
     /* ignore */
   }
 }
 function readActiveBooking() {
   try {
-    return localStorage.getItem(ACTIVE_BOOKING_KEY);
+    return parseActiveBooking(localStorage.getItem(ACTIVE_BOOKING_KEY));
   } catch {
     return null;
   }
@@ -529,6 +792,8 @@ function clearActiveBooking() {
   } catch {
     /* ignore */
   }
+}
+function clearTripMarkers() {
   if (state.car) {
     state.car.remove();
     state.car = null;
@@ -573,10 +838,8 @@ async function cancelBooking() {
       body: {},
       query: { clientId: CLIENT_ID },
     });
-    stopPolling();
-    clearActiveBooking();
+    endTrip();
     $('#booking-status').textContent = 'Reserva cancel·lada.';
-    $('#cancel-btn').classList.add('hidden');
   } catch (err) {
     setError('booking-error', `No s'ha pogut cancel·lar: ${err.message}`);
   }
@@ -775,7 +1038,7 @@ async function importToken() {
   const session = { ...exportableSession(t), token_type: t.token_type || 'bearer' };
   state.session = session;
   saveSession(session);
-  clearActiveBooking(); // the previous account's active booking must not keep polling
+  leaveTrip(); // the previous account's booking must not keep polling
   $('#token-input').value = '';
   try {
     session.user = await apiFetch(`/users/${encodeURIComponent(session.userId)}`);
@@ -784,6 +1047,7 @@ async function importToken() {
     session.user = null; // the token may be invalid: the booking view will show errors on use
   }
   showBooking();
+  resumeActiveBooking();
 }
 
 // ---------- language ----------
@@ -832,23 +1096,23 @@ function init() {
   $('#token-hide-btn').addEventListener('click', hideRevealedToken);
   $('#token-import-btn').addEventListener('click', importToken);
 
-  // The form has no submit button: Enter and the Cerca buttons each search one field.
+  // The form has no submit button: typing, Enter and the Cerca buttons each search one field.
   $('#address-form').addEventListener('submit', (e) => e.preventDefault());
   for (const kind of ['origin', 'destination']) {
-    $(`[name="${kind}"]`).addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return;
-      e.preventDefault();
-      searchField(kind);
-    });
+    const input = $(`[name="${kind}"]`);
+    input.addEventListener('input', () => onAddressInput(kind));
+    input.addEventListener('keydown', (e) => onAddressKey(e, kind));
     $(`[data-search="${kind}"]`).addEventListener('click', () => searchField(kind));
   }
-  document.querySelectorAll('[data-pick]').forEach((btn) =>
-    btn.addEventListener('click', () => {
-      state.pickMode = btn.dataset.pick;
-      $('#map-hint').textContent =
-        `Fes clic al mapa per triar ${state.pickMode === 'origin' ? "l'origen" : 'la destinació'}.`;
-    }),
-  );
+  document
+    .querySelectorAll('[data-pick]')
+    .forEach((btn) =>
+      btn.addEventListener('click', () => setPickMode(state.pickMode === btn.dataset.pick ? null : btn.dataset.pick)),
+    );
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.pickMode) setPickMode(null);
+  });
+  $('#locate-btn').addEventListener('click', useMyLocation);
   $('#estimate-btn').addEventListener('click', getEstimate);
   $('#book-btn').addEventListener('click', createBooking);
   $('#cancel-btn').addEventListener('click', cancelBooking);
@@ -857,12 +1121,7 @@ function init() {
   if (saved?.access_token) {
     state.session = saved;
     showBooking();
-    const activeId = readActiveBooking();
-    if (activeId) {
-      state.bookingId = activeId;
-      $('#cancel-btn').classList.remove('hidden');
-      startPolling();
-    }
+    resumeActiveBooking();
   } else {
     showLogin();
   }

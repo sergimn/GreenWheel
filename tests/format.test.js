@@ -10,7 +10,9 @@ import {
   formatPrice,
   hasPlannedRoute,
   nominatimSearchUrl,
+  parseActiveBooking,
   parseLineString,
+  quoteMatches,
   resolveLocale,
   shortAddress,
 } from '../public/lib/format.js';
@@ -121,4 +123,25 @@ test('METRO_BOX: contains the city box', () => {
   const [cl, ct, cr, cb] = CITY_BOX.split(',').map(Number);
   const [ml, mt, mr, mb] = METRO_BOX.split(',').map(Number);
   assert.ok(ml <= cl && mt >= ct && mr >= cr && mb <= cb);
+});
+
+test('quoteMatches: only for the points the quote was asked for', () => {
+  const o = { x: '2.1', y: '41.3', address: 'A' };
+  const d = { x: '2.2', y: '41.4', address: 'B' };
+  const quote = { origin: { ...o }, destination: { ...d } };
+  assert.equal(quoteMatches(quote, o, d), true);
+  assert.equal(quoteMatches(quote, { ...o, address: 'other text' }, d), true);
+  assert.equal(quoteMatches(quote, { ...o, x: '2.15' }, d), false);
+  assert.equal(quoteMatches(quote, o, { ...d, y: '41.45' }), false);
+  assert.equal(quoteMatches(null, o, d), false);
+  assert.equal(quoteMatches(quote, null, d), false);
+});
+
+test('parseActiveBooking: reads the new format and ids from older versions', () => {
+  assert.equal(parseActiveBooking(null), null);
+  assert.equal(parseActiveBooking(''), null);
+  assert.deepEqual(parseActiveBooking('{"id":"99","userId":7}'), { id: '99', userId: 7 });
+  assert.deepEqual(parseActiveBooking('{"id":99}'), { id: '99', userId: null });
+  assert.deepEqual(parseActiveBooking('12345'), { id: '12345', userId: null });
+  assert.deepEqual(parseActiveBooking('abc'), { id: 'abc', userId: null });
 });

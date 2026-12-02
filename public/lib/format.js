@@ -77,3 +77,22 @@ export function escapeHtml(s) {
 export function exportableSession(s) {
   return { access_token: s.access_token, refresh_token: s.refresh_token, token_type: s.token_type, userId: s.userId };
 }
+
+// A price quote is only valid for the exact points it was asked for. Points are { x, y } strings.
+export function quoteMatches(quote, origin, destination) {
+  if (!quote || !origin || !destination) return false;
+  const same = (a, b) => a.x === b.x && a.y === b.y;
+  return same(quote.origin, origin) && same(quote.destination, destination);
+}
+
+// The stored active booking: { id, userId }. Older versions stored only the id, with no user.
+export function parseActiveBooking(raw) {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw);
+    if (v && typeof v === 'object' && v.id != null) return { id: String(v.id), userId: v.userId ?? null };
+  } catch {
+    // not JSON: an id saved by an older version
+  }
+  return { id: String(raw), userId: null };
+}
