@@ -183,16 +183,27 @@ test('live booking: signing out leaves nothing of the trip for screen readers', 
   await expect(page.locator('#trip-steps')).toBeHidden();
 });
 
-test('live booking: cancelling from this page says so once', async ({ page }) => {
+test('live booking: cancelling from this page says so once, even if a poll answers first', async ({ page }) => {
   let cancelled = false;
+  let release = () => {};
+  const held = new Promise((resolve) => (release = resolve));
   await trackBooking(page, 781, () => ({ id: 781, estat: cancelled ? 6 : 1 }));
-  await page.route('**/api/booking/781/cancel**', (route) => {
-    cancelled = true;
-    return route.fulfill({ json: {} });
+  await page.route('**/api/booking/781/cancel**', async (route) => {
+    cancelled = true; // the server has cancelled it: polls now answer status 6
+    await held;
+    await route.fulfill({ json: {} });
   });
   await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
   page.once('dialog', (dialog) => dialog.accept());
   await page.locator('#cancel-btn').click();
+  await expect.poll(() => cancelled).toBe(true);
+
+  // A poll answers status 6 while the cancel is still out: it must not show "no taxi".
+  await page.clock.runFor(8000);
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+  await expect(page.locator('#booking-alert')).toHaveText('');
+
+  release();
   await expect(page.locator('#booking-status')).toHaveText('Reserva cancel·lada.');
   await expect(page.locator('#booking-alert')).toHaveText('Reserva cancel·lada.');
   await expect(page.locator('#trip-steps')).toBeHidden();
@@ -200,4 +211,27 @@ test('live booking: cancelling from this page says so once', async ({ page }) =>
   // Tracking has stopped: a later poll can't turn it into "no taxi".
   await page.clock.runFor(16000);
   await expect(page.locator('#booking-status')).toHaveText('Reserva cancel·lada.');
+});
+
+test('live booking: a cancel that answers after signing out changes nothing on screen', async ({ page }) => {
+  let release = () => {};
+  const held = new Promise((resolve) => (release = resolve));
+  let reached = false;
+  await trackBooking(page, 782, () => ({ id: 782, estat: 1 }));
+  await page.route('**/api/booking/782/cancel**', async (route) => {
+    reached = true;
+    await held;
+    await route.fulfill({ json: {} });
+  });
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.locator('#cancel-btn').click();
+  await expect.poll(() => reached).toBe(true);
+  await page.locator('#logout-btn').click();
+  await expect(page.locator('#login-view')).toBeVisible();
+
+  release();
+  await expect.poll(() => page.evaluate(() => globalThis.localStorage.getItem('gw-active-booking'))).toBe(null);
+  await expect(page.locator('#booking-status')).toHaveText('');
+  await expect(page.locator('#booking-alert')).toHaveText('');
 });

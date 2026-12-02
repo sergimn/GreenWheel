@@ -729,16 +729,22 @@ function stopPolling() {
 }
 
 async function cancelBooking() {
-  if (!state.bookingId) return;
+  if (!state.bookingId || state.cancelling) return;
   if (!confirm(t('booking.confirmCancel'))) return;
+  const id = state.bookingId;
   // A poll answering meanwhile would show the cancellation as "no taxi", then this one again.
   state.cancelling = true;
   try {
-    await api.request(`/booking/${encodeURIComponent(state.bookingId)}/cancel`, {
+    await api.request(`/booking/${encodeURIComponent(id)}/cancel`, {
       method: 'PUT',
       body: {},
       query: { clientId: CLIENT_ID },
     });
+    if (state.bookingId !== id) {
+      // Signed out or switched account meanwhile: forget the booking, leave the screen alone.
+      if (parseActiveBooking(readItem(KEYS.activeBooking))?.id === String(id)) removeItem(KEYS.activeBooking);
+      return;
+    }
     endTrip();
     renderSteps(-1);
     setBookingStatus(t('booking.cancelled'), { urgent: true });
