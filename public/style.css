@@ -428,6 +428,10 @@ button.primary {
   color: var(--muted);
   font-family: ui-monospace, monospace;
   font-size: 0.8rem;
+  text-decoration: none;
+}
+.version[href]:hover {
+  text-decoration: underline;
 }
 .lang-select {
   width: auto;

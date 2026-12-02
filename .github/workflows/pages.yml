@@ -30,7 +30,7 @@ jobs:
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
         with:
           enablement: true
-      # Shows the built commit in the UI. The file is overwritten in the deploy only, not committed.
+      # Shows the built commit in the UI: the file scripts/write-version.js writes locally. It is not committed.
       - name: Record the deployed commit
         env:
           SHA: ${{ github.sha }}
