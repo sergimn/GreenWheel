@@ -10,6 +10,9 @@ Static frontend for the Taxi Ecològic booking API: plain ES modules in `public/
 - `public/lib/api.js`: OAuth and requests to the taxi API, with token refresh
 - `public/lib/model.js`: the API's responses turned into clearly named objects, status and payment codes
 - `public/lib/booking.js`: the estimate and booking requests
+- `public/lib/poller.js`: polling on chained timeouts, with late replies dropped and backoff on errors
+- `public/lib/trip.js`: a live booking as the passenger sees it: phases (searching, approaching, at the door…), the stepper and the headline
+- `public/lib/geo.js`: geometry helpers for tracking (distance between points)
 - `public/lib/storage.js`: `localStorage`, failing quietly when it is blocked
 - `public/lib/format.js`: formatting and parsing helpers
 - `public/lib/i18n.js`, `public/lib/strings.js`: UI texts. Only Catalan is written; other languages fall back to it. Static texts in `index.html` carry `data-i18n` keys and must match `strings.js` (a unit test checks this).
@@ -22,6 +25,6 @@ Code in `public/lib/` has no DOM access. New logic that can live there should, w
 - API data: read new response fields in `public/lib/model.js` and give them clear names there. Use `STATUS`, `PAYMENT` and `FINAL_STATUSES` instead of bare codes.
 - Types: JSDoc in `public/`, checked by `npm run typecheck`. Globals from `<script>` tags (`L`, `window.GW_CONFIG`) are declared in `types/globals.d.ts`.
 - Tests: unit tests in `tests/` for `public/lib/`. The Playwright smoke tests in `e2e/` answer every outside request in `e2e/fixtures.js`, and fail if the taxi API gets a request they don't mock, so nothing reaches the real service. GET `/booking/user/{id}/active` answers `[]` unless a test sets `test.use({ activeBookings: [...] })`.
-- No personal data in tests or fixtures: the recorded API responses in the project files hold a real name, phone, home address, ids and plates. Copy their shape, invent the values.
+- No personal data in tests, fixtures or commits: no real names, phone numbers, emails, user or booking ids, tokens, home addresses or coordinates that locate a person. Recorded API responses are only a model for the shape: copy the field names and the kind of values, then use made-up people and public places (Estació de Sants, Plaça de les Glòries).
 - Leaflet is pinned three times: the unpkg URL and SRI hash in `index.html`, and the `leaflet` devDependency the smoke tests serve. Update all three together.
 - Before pushing: `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:e2e`.

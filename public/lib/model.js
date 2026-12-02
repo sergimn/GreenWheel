@@ -59,8 +59,6 @@ export const TAXI_PROFILE_ID = 0;
  *
  * @typedef {{ services: Service[], route: RouteInfo }} Estimate
  *
- * @typedef {{ lat: number, lng: number }} LatLng
- *
  * @typedef {object} Booking  a booking, from GET /booking/{id}, the history list or the active list
  * @property {number | string} id
  * @property {number | null} status  see STATUS
@@ -68,11 +66,11 @@ export const TAXI_PROFILE_ID = 0;
  * @property {string | null} createdAt  when the booking was made
  * @property {I18nText | null} serviceName
  * @property {string | null} originAddress
+ * @property {[number, number] | null} pickup  [lat, lng] of the pickup, or null when the API sends none
  * @property {string | null} destinationAddress
  * @property {boolean} hasDestination  false when the passenger gave no destination
  * @property {boolean} hasExactDestination  false also when the destination is only a city, like "bcn, España"
- * @property {LatLng | null} originPoint
- * @property {LatLng | null} destinationPoint  null when the passenger gave no destination
+ * @property {[number, number] | null} dropoff  [lat, lng] of the destination, or null when the passenger gave none
  * @property {string | null} plannedRoute  WKT, or null when the passenger gave no destination
  * @property {string | null} tracking  WKT of the real GPS trail
  * @property {{ min: number | string, max: number | string } | null} estimatedPrice
@@ -118,12 +116,21 @@ export function normalizeEstimate(raw) {
 /** @param {any} v */
 const positive = (v) => (+v > 0 ? v : null);
 
-/** @param {any} x @param {any} y @returns {LatLng | null} */
+// Status codes come as numbers (1, 1.0, 0.5); a numeric string is read as its number, anything
+// else as no status, so every comparison with STATUS sees the same type.
+/** @param {any} v @returns {number | null} */
+function statusCode(v) {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  return Number.isFinite(n) ? n : null;
+}
+
+// The API sends coordinates as strings, x = longitude and y = latitude.
+/** @param {any} x @param {any} y @returns {[number, number] | null} */
 function latLng(x, y) {
   if (x == null || y == null || x === '' || y === '') return null;
-  const lat = +y;
-  const lng = +x;
-  return Number.isFinite(lat) && Number.isFinite(lng) && (lat || lng) ? { lat, lng } : null;
+  const lat = Number(y);
+  const lng = Number(x);
+  return Number.isFinite(lat) && Number.isFinite(lng) ? [lat, lng] : null;
 }
 
 /** @param {any} raw @returns {Booking} */
@@ -134,16 +141,16 @@ export function normalizeBooking(raw) {
   return {
     id: b.id,
     // The status comes as "status" in some responses and "estat" in others.
-    status: b.status ?? b.estat ?? null,
+    status: statusCode(b.status ?? b.estat),
     date: b.dataServei || null,
     createdAt: b.dataCreacio || null,
     serviceName: b.tipusServeiI18n || null,
     originAddress: b.origenAddress || null,
+    pickup: latLng(b.origenX, b.origenY),
     destinationAddress: b.destiAddress || null,
     hasDestination,
     hasExactDestination: hasDestination && !isVagueAddress(b.destiAddress),
-    originPoint: latLng(b.origenX, b.origenY),
-    destinationPoint: hasDestination ? latLng(b.destiX, b.destiY) : null,
+    dropoff: hasDestination ? latLng(b.destiX, b.destiY) : null,
     plannedRoute: hasDestination ? b.recorregutEstimat || null : null,
     tracking: b.tracking || null,
     estimatedPrice: b.importEstimatMin != null ? { min: b.importEstimatMin, max: b.importEstimatMax } : null,

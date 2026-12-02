@@ -100,11 +100,11 @@ test('normalizeBooking: renames the API fields', () => {
     createdAt: '2026-11-30T09:59:58Z',
     serviceName: { ca: 'Taxi', es: 'Taxi' },
     originAddress: 'Sants',
+    pickup: [41.379, 2.1404],
     destinationAddress: 'Glòries',
     hasDestination: true,
     hasExactDestination: true,
-    originPoint: { lat: 41.379, lng: 2.1404 },
-    destinationPoint: { lat: 41.4036, lng: 2.187 },
+    dropoff: [41.4036, 2.187],
     plannedRoute: 'LINESTRING(2 41, 3 42)',
     tracking: 'LINESTRING(2 41, 2.5 41.5)',
     estimatedPrice: { min: 10, max: 12 },
@@ -129,12 +129,29 @@ test('normalizeBooking: status is read from "status" first, then "estat"', () =>
   assert.equal(normalizeBooking({}).status, null);
 });
 
+test('normalizeBooking: status codes are numbers, numeric strings included', () => {
+  assert.equal(normalizeBooking({ estat: 5.0 }).status, 5);
+  assert.equal(normalizeBooking({ estat: '5' }).status, 5);
+  assert.equal(normalizeBooking({ estat: '1.0' }).status, 1);
+  assert.equal(normalizeBooking({ estat: '0.5' }).status, 0.5);
+  for (const bad of ['', ' ', 'x', true, NaN, {}]) assert.equal(normalizeBooking({ estat: bad }).status, null);
+  // So a string "5" also stops tracking.
+  assert.equal(isFinalStatus(normalizeBooking({ estat: '5' }).status), true);
+});
+
+test('normalizeBooking: the pickup is [lat, lng] from the x/y strings, or null', () => {
+  assert.deepEqual(normalizeBooking({ origenX: '2.1404', origenY: '41.3790' }).pickup, [41.379, 2.1404]);
+  assert.equal(normalizeBooking({}).pickup, null);
+  assert.equal(normalizeBooking({ origenX: '', origenY: '41.3790' }).pickup, null);
+  assert.equal(normalizeBooking({ origenX: 'x', origenY: '41.3790' }).pickup, null);
+});
+
 test('normalizeBooking: no planned route when the passenger gave no destination', () => {
   const b = normalizeBooking({ ...rawBooking, destiAddress: 'Destino no facilitado' });
   assert.equal(b.hasDestination, false);
   assert.equal(b.hasExactDestination, false);
   assert.equal(b.plannedRoute, null);
-  assert.equal(b.destinationPoint, null);
+  assert.equal(b.dropoff, null);
 });
 
 test('normalizeBooking: a destination that is only the city is a destination, but not an exact one', () => {
@@ -144,10 +161,16 @@ test('normalizeBooking: a destination that is only the city is a destination, bu
   assert.equal(b.hasExactDestination, false);
 });
 
-test('normalizeBooking: missing or zero coordinates give no point', () => {
-  assert.equal(normalizeBooking({}).originPoint, null);
-  assert.equal(normalizeBooking({ origenX: '0', origenY: '0' }).originPoint, null);
-  assert.equal(normalizeBooking({ origenX: 'x', origenY: '41.4' }).originPoint, null);
+test('normalizeBooking: the dropoff is [lat, lng] like the pickup, and null without a destination', () => {
+  assert.deepEqual(
+    normalizeBooking({ destiAddress: 'Glòries', destiX: '2.1870', destiY: '41.4036' }).dropoff,
+    [41.4036, 2.187],
+  );
+  assert.equal(normalizeBooking({ destiAddress: 'Glòries' }).dropoff, null);
+  assert.equal(
+    normalizeBooking({ destiAddress: 'Destino no facilitado', destiX: '2.1870', destiY: '41.4036' }).dropoff,
+    null,
+  );
 });
 
 test('normalizeBooking: the operator note is trimmed, and empty notes are none', () => {

@@ -73,8 +73,10 @@ export const MESSAGES = {
     'booking.paymentLink': 'obre la pàgina de pagament 3DS2',
     'booking.created': 'Reserva creada ({id}).',
     'booking.createFailed': "No s'ha pogut crear la reserva: {error}",
-    'booking.status': 'Estat: {status}',
     'booking.statusFailed': "No s'ha pogut consultar l'estat: {error}",
+    'booking.updatedAgo': 'Actualitzat fa {age}',
+    'age.seconds': '{n} s',
+    'age.minutes': '{n} min',
     'booking.notFound': "No s'ha trobat la reserva en curs.",
     'booking.confirmCancel': 'Vols cancel·lar aquesta reserva?',
     'booking.cancelled': 'Reserva cancel·lada.',
@@ -106,6 +108,27 @@ export const MESSAGES = {
     'status.6': 'Cancel·lat',
     'status.55': 'Pagament cancel·lat',
     'status.unknown': 'Estat {code}',
+
+    // live booking: what the passenger sees in each phase (see PHASE in trip.js)
+    'phase.searching': 'Cercant un taxi',
+    'phase.paymentPending': 'Pendent de confirmar el pagament',
+    'phase.locating': 'Taxi assignat. Localitzant-lo…',
+    'phase.approaching': 'El taxi és de camí',
+    'phase.arriving': 'El taxi està arribant',
+    'phase.atDoor': 'El taxi és a la porta',
+    'phase.onBoard': 'Ets a bord',
+    'phase.finished': 'Trajecte finalitzat',
+    'phase.noTaxi': "No s'ha assignat cap taxi. La reserva s'ha cancel·lat.",
+    'phase.cancelled': "La reserva s'ha cancel·lat",
+    'phase.paymentCancelled': "El pagament s'ha cancel·lat",
+
+    // index.html: steps of a live booking
+    'steps.label': 'Progrés de la reserva',
+    'steps.searching': 'Cercant',
+    'steps.assigned': 'Assignat',
+    'steps.atDoor': 'A la porta',
+    'steps.onBoard': 'A bord',
+    'steps.finished': 'Finalitzat',
 
     // payment methods (see PAYMENT in model.js)
     'payment.0': 'Efectiu',
