@@ -32,6 +32,12 @@ export const PHASE = Object.freeze({
  */
 export const ARRIVING_RADIUS_M = 50;
 
+/**
+ * Once arriving, a taxi is shown as approaching again only beyond this distance, so a taxi
+ * circling near the 50 m mark doesn't flip between the two (and re-announce each time).
+ */
+export const ARRIVING_EXIT_RADIUS_M = 100;
+
 // Codes the API uses while a booking waits for a taxi. Only 0 and 1 have been seen.
 /** @type {readonly number[]} */
 const SEARCH_CODES = [STATUS.PENDING, STATUS.INTEGRATED, STATUS.ACCEPTED, STATUS.SEARCHING, STATUS.AWAITING_IMPORT];
@@ -39,22 +45,18 @@ const SEARCH_CODES = [STATUS.PENDING, STATUS.INTEGRATED, STATUS.ACCEPTED, STATUS
 /**
  * The phase a booking is in, for the passenger.
  * @param {Pick<Booking, 'status' | 'tracking' | 'pickup' | 'assignedAt'>} b
+ * @param {Phase | null} [previous] the phase shown before, to keep the taxi from flipping back
  * @returns {Phase}
  */
-export function tripPhase(b) {
-  const code = b.status == null ? null : Number(b.status);
-  if (code == null || Number.isNaN(code)) return PHASE.UNKNOWN;
+export function tripPhase(b, previous = null) {
+  const code = b.status;
+  if (code == null) return PHASE.UNKNOWN;
   if (SEARCH_CODES.includes(code)) return PHASE.SEARCHING;
   switch (code) {
     case STATUS.PAYMENT_PENDING:
       return PHASE.PAYMENT_PENDING;
-    case STATUS.ON_THE_WAY: {
-      const pts = parseLineString(b.tracking);
-      const last = pts.at(-1);
-      if (!last) return PHASE.LOCATING;
-      if (b.pickup && distanceMeters(last, b.pickup) <= ARRIVING_RADIUS_M) return PHASE.ARRIVING;
-      return PHASE.APPROACHING;
-    }
+    case STATUS.ON_THE_WAY:
+      return approachPhase(b, previous);
     case STATUS.AT_THE_DOOR:
       return PHASE.AT_DOOR;
     case STATUS.ON_BOARD:
@@ -68,6 +70,22 @@ export function tripPhase(b) {
     default:
       return PHASE.UNKNOWN;
   }
+}
+
+/**
+ * Status 2: located or not, and how close to the pickup.
+ * @param {Pick<Booking, 'tracking' | 'pickup'>} b
+ * @param {Phase | null} previous
+ * @returns {Phase}
+ */
+function approachPhase(b, previous) {
+  const last = parseLineString(b.tracking).at(-1);
+  // A reply without a position after one with it: the taxi is still where it was last seen.
+  if (!last) return previous === PHASE.APPROACHING || previous === PHASE.ARRIVING ? previous : PHASE.LOCATING;
+  if (!b.pickup) return PHASE.APPROACHING;
+  const d = distanceMeters(last, b.pickup);
+  const radius = previous === PHASE.ARRIVING ? ARRIVING_EXIT_RADIUS_M : ARRIVING_RADIUS_M;
+  return d <= radius ? PHASE.ARRIVING : PHASE.APPROACHING;
 }
 
 /** The stepper's steps, in order. */
@@ -94,6 +112,19 @@ export function phaseStep(phase) {
   return STEP_OF[phase] ?? -1;
 }
 
+/**
+ * How each step is drawn: done, current or still to come. When the last step is reached the trip
+ * is over, so it is shown done rather than current.
+ * @param {number} current index in STEPS, or -1
+ * @returns {('done' | 'current' | 'todo')[]}
+ */
+export function stepStates(current) {
+  return STEPS.map((_, i) => {
+    if (i < current || (i === current && i === STEPS.length - 1)) return 'done';
+    return i === current ? 'current' : 'todo';
+  });
+}
+
 // Moments the passenger has to act on, or that end the trip: announced at once to screen readers.
 /** @type {readonly Phase[]} */
 const URGENT = [PHASE.ARRIVING, PHASE.AT_DOOR, PHASE.FINISHED, PHASE.NO_TAXI, PHASE.CANCELLED, PHASE.PAYMENT_CANCELLED];
@@ -101,12 +132,14 @@ const URGENT = [PHASE.ARRIVING, PHASE.AT_DOOR, PHASE.FINISHED, PHASE.NO_TAXI, PH
 /**
  * What the booking screen says for a booking: the headline, its phase and whether it is urgent.
  * @param {Pick<Booking, 'status' | 'tracking' | 'pickup' | 'assignedAt' | 'vehicle'>} b
+ * @param {Phase | null} [previous] the phase shown before (see tripPhase)
  * @returns {{ phase: Phase, text: string, urgent: boolean }}
  */
-export function tripStatus(b) {
-  const phase = tripPhase(b);
+export function tripStatus(b, previous = null) {
+  const phase = tripPhase(b, previous);
   const headline = phase === PHASE.UNKNOWN ? statusLabel(b.status) : t(`phase.${phase}`);
-  const showsVehicle = phaseStep(phase) >= 1 || phase === PHASE.CANCELLED;
+  // Codes this app doesn't know may still have a car, as the plain status line used to show.
+  const showsVehicle = phaseStep(phase) >= 1 || phase === PHASE.CANCELLED || phase === PHASE.UNKNOWN;
   const text = showsVehicle && b.vehicle ? `${headline} — ${b.vehicle}` : headline;
   return { phase, text, urgent: URGENT.includes(phase) };
 }

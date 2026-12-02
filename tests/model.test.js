@@ -120,6 +120,16 @@ test('normalizeBooking: status is read from "status" first, then "estat"', () =>
   assert.equal(normalizeBooking({}).status, null);
 });
 
+test('normalizeBooking: status codes are numbers, numeric strings included', () => {
+  assert.equal(normalizeBooking({ estat: 5.0 }).status, 5);
+  assert.equal(normalizeBooking({ estat: '5' }).status, 5);
+  assert.equal(normalizeBooking({ estat: '1.0' }).status, 1);
+  assert.equal(normalizeBooking({ estat: '0.5' }).status, 0.5);
+  for (const bad of ['', ' ', 'x', true, NaN, {}]) assert.equal(normalizeBooking({ estat: bad }).status, null);
+  // So a string "5" also stops tracking.
+  assert.equal(isFinalStatus(normalizeBooking({ estat: '5' }).status), true);
+});
+
 test('normalizeBooking: the pickup is [lat, lng] from the x/y strings, or null', () => {
   assert.deepEqual(normalizeBooking({ origenX: '2.1404', origenY: '41.3790' }).pickup, [41.379, 2.1404]);
   assert.equal(normalizeBooking({}).pickup, null);
