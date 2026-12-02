@@ -253,15 +253,16 @@ button.primary {
   border: 0;
 }
 
-/* Under the headline while searching: the time so far and what to expect. */
+/* Right under the headline: the search so far, or why no taxi came. */
+.trip-wait,
+.no-taxi {
+  margin-top: -8px;
+}
 .trip-wait p {
   margin: 0 0 4px;
 }
 .wait-time {
   font-variant-numeric: tabular-nums;
-}
-.no-taxi {
-  margin-top: 0;
 }
 
 .results {
