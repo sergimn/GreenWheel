@@ -113,17 +113,20 @@ export function quoteMatches(quote, origin, destination) {
 }
 
 /**
- * The stored active booking: { id, userId }. Older versions stored only the id, with no user.
+ * The stored active booking: { id, userId, cancelRequested }. Older versions stored only the id, with
+ * no user. cancelRequested: the passenger sent a cancel for it, so a later status 6 is theirs.
  * @param {string | null} raw
- * @returns {{ id: string, userId: number | string | null } | null}
+ * @returns {{ id: string, userId: number | string | null, cancelRequested: boolean } | null}
  */
 export function parseActiveBooking(raw) {
   if (!raw) return null;
   try {
     const v = JSON.parse(raw);
-    if (v && typeof v === 'object' && v.id != null) return { id: String(v.id), userId: v.userId ?? null };
+    if (v && typeof v === 'object' && v.id != null) {
+      return { id: String(v.id), userId: v.userId ?? null, cancelRequested: v.cancelRequested === true };
+    }
   } catch {
     // not JSON: an id saved by an older version
   }
-  return { id: String(raw), userId: null };
+  return { id: String(raw), userId: null, cancelRequested: false };
 }

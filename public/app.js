@@ -560,6 +560,7 @@ function resumeActiveBooking() {
   // A booking stored by another account stays for that account.
   if (active.userId != null && String(active.userId) !== String(state.session?.userId)) return;
   state.bookingId = active.id;
+  state.cancelRequested = active.cancelRequested; // a cancel sent before a reload, its answer unseen
   setTripLocked(true);
   $('#cancel-btn').classList.remove('hidden');
   startPolling(); // the first answer starts the search timer if no taxi is assigned yet
@@ -612,8 +613,11 @@ function showNoTaxi(b) {
     seconds == null
       ? t('noTaxi.detailNoTime', { id: b.id })
       : t('noTaxi.detail', { id: b.id, time: formatElapsed(seconds) });
-  $('#no-taxi').textContent = b.amountCharged === 0 ? `${detail} ${t('noTaxi.notCharged')}` : detail;
+  const note = b.amountCharged === 0 ? `${detail} ${t('noTaxi.notCharged')}` : detail;
+  $('#no-taxi').textContent = note;
   $('#no-taxi').classList.remove('hidden');
+  // Screen readers hear the details with the headline, in the one alert.
+  $('#booking-alert').textContent = `${$('#booking-status').textContent}. ${note}`;
   if (state.retryServiceId != null && state.origin && state.destination) getEstimate();
 }
 
@@ -680,6 +684,7 @@ function renderServices() {
 function chooseRetryService(id) {
   const i = state.services.findIndex((s) => String(s.id) === String(id));
   const el = /** @type {HTMLElement | undefined} */ ($('#services').querySelectorAll('.service')[i]);
+  state.retryServiceId = null; // once: a later Veure preus is an ordinary estimate
   if (i < 0 || !el) {
     $('#no-taxi').append(' ', t('noTaxi.serviceGone'));
     return;
@@ -695,6 +700,7 @@ function selectService(s, el) {
   document.querySelectorAll('.service').forEach((n) => n.classList.remove('selected'));
   el.classList.add('selected');
   const book = $('#book-btn');
+  book.textContent = t('trip.book'); // chooseRetryService relabels it for the service tried before
   book.classList.remove('hidden');
   book.disabled = false;
 }
@@ -739,8 +745,8 @@ async function createBooking() {
     state.retryServiceId = serviceId; // chosen again if no taxi is found
     setTripLocked(true);
     setBookingStatus(t('booking.created', { id: res.serviceId }));
-    startSearchTimer(null);
     if (res.payment3ds2 && res.url3ds2) showPaymentLink(res.url3ds2);
+    else startSearchTimer(null); // with a payment to confirm, the first poll starts it once paid
     startPolling(); // also after 3DS2, so a failed or abandoned payment (status 55) frees the form
     $('#cancel-btn').classList.remove('hidden');
   } catch (err) {
@@ -811,7 +817,11 @@ function stopPolling() {
 async function cancelBooking() {
   if (!state.bookingId) return;
   if (!confirm(t('booking.confirmCancel'))) return;
-  state.cancelRequested = true; // set before the PUT, in case its answer is lost
+  // Set before the PUT, in case its answer is lost, and stored, in case the page reloads meanwhile.
+  state.cancelRequested = true;
+  const stored = parseActiveBooking(readItem(KEYS.activeBooking));
+  if (stored && stored.id === String(state.bookingId))
+    writeJson(KEYS.activeBooking, { ...stored, cancelRequested: true });
   try {
     await api.request(`/booking/${encodeURIComponent(state.bookingId)}/cancel`, {
       method: 'PUT',

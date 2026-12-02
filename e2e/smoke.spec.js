@@ -130,7 +130,9 @@ test('live booking: no taxi assigned', async ({ page }) => {
   await page.clock.runFor(8000);
   const text = "No s'ha assignat cap taxi";
   await expect(page.locator('#booking-status')).toHaveText(text);
-  await expect(page.locator('#booking-alert')).toHaveText(text);
+  await expect(page.locator('#booking-alert')).toHaveText(
+    `${text}. La reserva ${id} es va cancel·lar sense cap taxi assignat.`,
+  );
   await expect(page.locator('#trip-steps')).toBeHidden();
   await expect(page.locator('#estimate-btn')).toBeVisible();
 });
@@ -174,7 +176,9 @@ test('booking: the search timer runs, and a search with no taxi offers to book a
   const noTaxi = page.locator('#no-taxi');
   await expect(noTaxi).toBeVisible();
   await expect(page.locator('#booking-status')).toHaveText("No s'ha assignat cap taxi");
-  await expect(page.locator('#booking-alert')).toHaveText("No s'ha assignat cap taxi");
+  await expect(page.locator('#booking-alert')).toHaveText(
+    "No s'ha assignat cap taxi. La reserva 7001 es va cancel·lar després de 3:25 de cerca. Import: 0 €.",
+  );
   await expect(noTaxi).toHaveText('La reserva 7001 es va cancel·lar després de 3:25 de cerca. Import: 0 €.');
   await expect(wait).toBeHidden();
 
@@ -189,4 +193,20 @@ test('booking: the search timer runs, and a search with no taxi offers to book a
   expect(posts).toHaveLength(2);
   expect(posts[1].type).toBe(posts[0].type);
   expect(posts[1].recorregut).toBe(posts[0].recorregut);
+});
+
+test('live booking: a cancel sent before a reload is not shown as no taxi', async ({ page }) => {
+  const id = 779;
+  await page.clock.install();
+  await signIn(page);
+  await page.addInitScript(
+    (active) => {
+      localStorage.setItem('gw-active-booking', JSON.stringify(active));
+    },
+    { id: String(id), userId: SESSION.userId, cancelRequested: true },
+  );
+  await page.route(`**/api/booking/${id}`, (route) => route.fulfill({ json: { id, estat: 6, dataAssignacio: null } }));
+  await page.goto('/');
+  await expect(page.locator('#booking-status')).toHaveText('Reserva cancel·lada.');
+  await expect(page.locator('#no-taxi')).toBeHidden();
 });

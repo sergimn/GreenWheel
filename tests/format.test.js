@@ -140,8 +140,9 @@ test('quoteMatches: only for the points the quote was asked for', () => {
 test('parseActiveBooking: reads the new format and ids from older versions', () => {
   assert.equal(parseActiveBooking(null), null);
   assert.equal(parseActiveBooking(''), null);
-  assert.deepEqual(parseActiveBooking('{"id":"99","userId":7}'), { id: '99', userId: 7 });
-  assert.deepEqual(parseActiveBooking('{"id":99}'), { id: '99', userId: null });
-  assert.deepEqual(parseActiveBooking('12345'), { id: '12345', userId: null });
-  assert.deepEqual(parseActiveBooking('abc'), { id: 'abc', userId: null });
+  assert.deepEqual(parseActiveBooking('{"id":"99","userId":7}'), { id: '99', userId: 7, cancelRequested: false });
+  assert.deepEqual(parseActiveBooking('{"id":99}'), { id: '99', userId: null, cancelRequested: false });
+  assert.deepEqual(parseActiveBooking('12345'), { id: '12345', userId: null, cancelRequested: false });
+  assert.deepEqual(parseActiveBooking('abc'), { id: 'abc', userId: null, cancelRequested: false });
+  assert.equal(parseActiveBooking('{"id":"99","userId":7,"cancelRequested":true}')?.cancelRequested, true);
 });

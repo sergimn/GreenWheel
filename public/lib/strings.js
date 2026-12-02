@@ -87,7 +87,7 @@ export const MESSAGES = {
     'noTaxi.detailNoTime': 'La reserva {id} es va cancel·lar sense cap taxi assignat.',
     'noTaxi.notCharged': 'Import: 0 €.',
     'noTaxi.retry': 'Torna-ho a provar',
-    'noTaxi.serviceGone': 'El servei que havies triat ja no està disponible. Tria’n un altre.',
+    'noTaxi.serviceGone': "El servei que havies triat ja no està disponible. Tria'n un altre.",
 
     // booking statuses (codes from the API, see STATUS in model.js)
     'status.0': 'Pendent',
