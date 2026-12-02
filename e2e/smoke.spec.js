@@ -456,6 +456,28 @@ test('live booking: a finished trip shows its summary and keeps the trail', asyn
   await expect(page).toHaveTitle('Green Wheel · Taxi');
 });
 
+test('live booking: with alerts off, a hidden tab gets no notification', async ({ page }) => {
+  const id = 781;
+  let live = { id, estat: 1 };
+  await page.clock.install();
+  await stubNotifications(page, 'granted'); // allowed once, but the passenger turned Avisos off
+  await signIn(page);
+  await page.addInitScript(
+    (active) => {
+      localStorage.setItem('gw-active-booking', JSON.stringify(active));
+      Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' });
+    },
+    { id: String(id), userId: SESSION.userId },
+  );
+  await page.route(`**/api/booking/${id}`, (route) => route.fulfill({ json: live }));
+  await page.goto('/');
+  await expect(page).toHaveTitle('Cercant taxi · Green Wheel');
+  live = { id, estat: 3, dataAssignacio: '2026-12-01T10:02:41Z' };
+  await page.clock.runFor(8000);
+  await expect(page).toHaveTitle('A la porta · Green Wheel'); // the title still follows the trip
+  expect(await page.evaluate(() => window.__alerts.shown)).toEqual([]);
+});
+
 test('alerts: blocked in the browser, pressing Avisos says so on the page', async ({ page }) => {
   await stubNotifications(page, 'denied');
   await signIn(page);

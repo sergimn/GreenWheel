@@ -203,6 +203,7 @@ function logout() {
   leaveTrip(); // the stored booking stays, so the same user picks it up again after signing in
   state.session = null;
   removeItem(KEYS.session);
+  showAlertsNote('');
   showLogin();
 }
 
@@ -941,6 +942,7 @@ async function openSummaryInHistory() {
   const id = state.summaryBookingId;
   if (id == null) return;
   showHistory();
+  $('#history-back-btn').focus(); // the pressed button is now hidden with the booking screen
   await loadBookingDetail(id);
 }
 
