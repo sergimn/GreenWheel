@@ -1,0 +1,148 @@
+// A page that loads Green Wheel from public/ with every outside request answered locally, so the tests
+// never reach the real taxi API (no real bookings) and work offline.
+import { test as base, expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { extname, join, normalize } from 'node:path';
+
+const ROOT = new URL('..', import.meta.url).pathname;
+const TYPES = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+};
+// A 1x1 transparent PNG for the map tiles.
+const TILE = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+  'base64',
+);
+
+async function serveFile(route, path) {
+  const body = await readFile(path);
+  await route.fulfill({ body, contentType: TYPES[extname(path)] || 'application/octet-stream' });
+}
+
+export const SESSION = { access_token: 'test-token', refresh_token: 'r', token_type: 'Bearer', userId: 42 };
+
+export const API = {
+  estimate: {
+    groupService: [
+      {
+        profileId: 0,
+        services: [
+          {
+            id: 1,
+            title: { ca: 'Taxi Eco', es: 'Taxi Eco' },
+            people: 4,
+            bagagge: 2,
+            closedPrice: false,
+            priceStimate: [11.65, 14.55],
+          },
+        ],
+      },
+    ],
+    info: { wkt: 'LINESTRING(2.1404 41.3790, 2.1870 41.4036)', distance: '3.951', time: 720 },
+  },
+  history: {
+    booking: [
+      {
+        id: 901,
+        estat: 5,
+        dataServei: '2026-11-30T10:00:00Z',
+        origenAddress: 'Estació de Sants',
+        destiAddress: 'Plaça de les Glòries',
+      },
+    ],
+  },
+  detail: {
+    id: 901,
+    estat: 5,
+    dataServei: '2026-11-30T10:00:00Z',
+    origenAddress: 'Estació de Sants',
+    destiAddress: 'Plaça de les Glòries',
+    recorregutEstimat: 'LINESTRING(2.1404 41.3790, 2.1870 41.4036)',
+    tracking: 'LINESTRING(2.1404 41.3790, 2.1600 41.3900, 2.1870 41.4036)',
+    importEstimatMin: 11.65,
+    importEstimatMax: 14.55,
+    import: '12.40',
+    marca: 'Toyota',
+    matricula: '1234ABC',
+    metodePagament: 0,
+  },
+};
+
+const PLACES = {
+  sants: { place_id: 1, osm_type: 'node', osm_id: 1, lat: '41.3790', lon: '2.1404', display_name: 'Estació de Sants' },
+  glories: {
+    place_id: 2,
+    osm_type: 'node',
+    osm_id: 2,
+    lat: '41.4036',
+    lon: '2.1870',
+    display_name: 'Plaça de les Glòries',
+  },
+};
+
+export const test = base.extend({
+  // Requests to the taxi API that the tests did not expect, so a test can assert there were none.
+  // eslint-disable-next-line no-empty-pattern -- Playwright fixtures must destructure their first argument
+  unexpected: async ({}, use) => {
+    await use([]);
+  },
+  // Console errors and uncaught exceptions on the page.
+  pageErrors: async ({ page }, use) => {
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
+    await use(errors);
+  },
+  page: async ({ page, unexpected }, use) => {
+    await page.route('**/*', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.host === 'greenwheel.test') {
+        const path = normalize(join(ROOT, 'public', url.pathname === '/' ? 'index.html' : url.pathname));
+        if (!path.startsWith(join(ROOT, 'public'))) return route.abort();
+        return serveFile(route, path);
+      }
+      // Leaflet comes from node_modules. It must be the version index.html loads, or the SRI hash fails.
+      if (url.host === 'unpkg.com') {
+        const m = url.pathname.match(/^\/leaflet@([\d.]+)\/dist\/(.+)$/);
+        const { version } = JSON.parse(await readFile(join(ROOT, 'node_modules/leaflet/package.json'), 'utf8'));
+        expect(m?.[1], 'package.json devDependency leaflet must match the version in index.html').toBe(version);
+        return serveFile(route, join(ROOT, 'node_modules/leaflet/dist', m[2]));
+      }
+      if (url.host === 'tile.openstreetmap.org') {
+        return route.fulfill({ body: TILE, contentType: 'image/png' });
+      }
+      if (url.host === 'nominatim.openstreetmap.org') {
+        const q = (url.searchParams.get('q') || '').toLowerCase();
+        const hits = Object.values(PLACES).filter((p) => q && p.display_name.toLowerCase().includes(q));
+        return route.fulfill({ json: url.pathname === '/reverse' ? PLACES.sants : hits });
+      }
+      if (url.host === 'booking.taxiecologic.com') {
+        const path = url.pathname.replace(/^\/api/, '');
+        const method = route.request().method();
+        if (method === 'GET' && path === '/booking/data-request') return route.fulfill({ json: API.estimate });
+        if (method === 'GET' && path === `/booking-rent/user/${SESSION.userId}`) {
+          return route.fulfill({ json: API.history });
+        }
+        if (method === 'GET' && path === `/booking/${API.detail.id}`) return route.fulfill({ json: API.detail });
+        if (method === 'GET' && path === `/users/${SESSION.userId}`) return route.fulfill({ json: { id: 42 } });
+        unexpected.push(`${method} ${path}`);
+        return route.fulfill({ status: 500, json: { error: 'not mocked in e2e/fixtures.js' } });
+      }
+      return route.abort();
+    });
+    await use(page);
+  },
+});
+
+/** Starts the page signed in, as if a session had been saved earlier. */
+export async function signIn(page) {
+  await page.addInitScript((session) => {
+    localStorage.setItem('gw-session', JSON.stringify(session));
+  }, SESSION);
+}
+
+export { expect };

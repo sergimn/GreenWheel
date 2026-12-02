@@ -1,5 +1,11 @@
 // Green Wheel: static web frontend that calls the Taxi Ecològic REST API directly from the browser.
 // No backend of our own. Configuration lives in config.js.
+//
+// This file holds the screens' behaviour and wires it to the page. The pieces without DOM access live
+// in lib/ and have unit tests: the API client (api.js), the API's data shapes (model.js), request
+// bodies (booking.js), storage (storage.js) and texts (i18n.js, strings.js).
+import { createApi, pickTokens } from './lib/api.js';
+import { buildBookingRequest, buildEstimateQuery } from './lib/booking.js';
 import {
   escapeHtml,
   exportableSession,
@@ -7,337 +13,242 @@ import {
   formatDistance,
   formatPrice,
   CITY_BOX,
-  hasPlannedRoute,
   METRO_BOX,
   mergeSearchHits,
   nominatimSearchUrl,
   parseActiveBooking,
-  parseLineString,
   quoteMatches,
   resolveLocale,
   shortAddress,
 } from './lib/format.js';
+import { getLocale, paymentLabel, setLocale as setI18nLocale, statusLabel, t, translatePage } from './lib/i18n.js';
+import { isFinalStatus, normalizeBooking, normalizeEstimate, normalizeHistory, pickText } from './lib/model.js';
+import { KEYS, readItem, readJson, removeItem, writeItem, writeJson } from './lib/storage.js';
+import { addOsmTiles, BARCELONA, clearTracking, drawRoute, drawTracking, drawTripMap, noTracking } from './map.js';
+import { setSignedIn, showView } from './views.js';
+
+/** @typedef {import('./lib/api.js').Session} Session */
+/** @typedef {import('./lib/model.js').Point} Point */
+/** @typedef {import('./lib/model.js').Service} Service */
+/** @typedef {import('./lib/model.js').RouteInfo} RouteInfo */
+/** @typedef {'origin' | 'destination'} PointKind */
 
 const CFG = window.GW_CONFIG || {};
-const API = (CFG.apiUrl || 'https://booking.taxiecologic.com/api').replace(/\/$/, '');
 const CLIENT_ID = CFG.clientId || 'app';
-const CLIENT_SECRET = CFG.clientSecret || '';
-let LOCALE = 'ca'; // set by setLocale() in init(), from the picker or config.js
-const SESSION_KEY = 'gw-session';
-const LOCALE_KEY = 'gw-locale';
-const STATUS_LABELS = {
-  0: 'Pendent',
-  0.5: 'Pagament pendent',
-  1: 'Integrat',
-  1.25: 'Acceptada',
-  1.5: 'Cercant taxi',
-  1.75: 'Esperant importació',
-  2: 'En camí',
-  3: 'Taxi a la porta',
-  4: 'Passatger a bord',
-  5: 'Finalitzat',
-  6: 'Cancel·lat',
-  55: 'Pagament cancel·lat',
-};
+const POLL_INTERVAL_MS = 8000;
 
 const state = {
-  session: null, // { access_token, refresh_token, token_type, userId, user }
-  origin: null, // { x: lng, y: lat, address }
+  /** @type {Session | null} */
+  session: null,
+  /** @type {Point | null} */
+  origin: null,
+  /** @type {Point | null} */
   destination: null,
-  pickMode: null, // 'origin' | 'destination' | null
+  /** @type {PointKind | null} the next map click sets this point */
+  pickMode: null,
+  /** @type {Service[]} */
   services: [],
-  info: {},
+  /** @type {Partial<RouteInfo>} */
+  route: {},
+  /** @type {Service | null} */
   selectedService: null,
+  /** @type {string | number | null} */
   bookingId: null,
+  /** @type {ReturnType<typeof setInterval> | null} */
   pollTimer: null,
+  /** @type {{ prefix: string, phone: string } | null} */
   smsIdentity: null,
+  /** @type {any} the Leaflet map of the booking screen */
   map: null,
+  /** @type {Partial<Record<PointKind, any>>} */
   markers: {},
+  /** @type {any} */
   routeLine: null,
-  quote: null, // { origin, destination }: the points the shown prices were asked for
+  tracking: noTracking(),
+  /** @type {any} the Leaflet map in the history detail */
+  tripMap: null,
+  /** @type {{ origin: Point, destination: Point } | null} the points the shown prices were asked for */
+  quote: null,
   estimateSeq: 0, // bumped whenever the quote is reset, so a late estimate is dropped
   searchSeq: { origin: 0, destination: 0 }, // same idea for address searches
   pickSeq: { origin: 0, destination: 0 }, // and for map clicks and geolocation waiting on an address
   bookingInFlight: false, // POST /booking sent, no answer yet
+  /** @type {Partial<Record<PointKind, ReturnType<typeof setTimeout>>>} */
   searchTimers: {},
 };
 
 // True while a booking is being sent or is active: the trip can't be changed then.
 const tripBusy = () => Boolean(state.bookingId || state.bookingInFlight);
 
-const DEFAULT_HINT = 'Tria origen i destinació: escriu una adreça, fes clic al mapa o fes servir la teva ubicació.';
+const api = createApi({
+  baseUrl: CFG.apiUrl || 'https://booking.taxiecologic.com/api',
+  clientId: CLIENT_ID,
+  clientSecret: CFG.clientSecret || '',
+  getSession: () => state.session,
+  setSession: (session) => {
+    state.session = session;
+    writeJson(KEYS.session, session);
+  },
+});
 
+/**
+ * The element for a selector. Typed loosely: the selectors are this app's own markup.
+ * @param {string} sel
+ * @returns {any}
+ */
 const $ = (sel) => document.querySelector(sel);
 
-// ---------- storage (per-browser convenience only) ----------
-
-function readLocale() {
-  try {
-    return localStorage.getItem(LOCALE_KEY);
-  } catch {
-    return null;
-  }
-}
-function saveLocale(code) {
-  try {
-    localStorage.setItem(LOCALE_KEY, code);
-  } catch {
-    // Storage unavailable: the choice lasts until the page is reloaded.
-  }
+/** @param {string} id @param {string} msg */
+function setError(id, msg) {
+  const el = /** @type {HTMLElement} */ (document.getElementById(id));
+  el.textContent = msg;
+  el.classList.toggle('hidden', !msg);
 }
 
-function loadSession() {
-  try {
-    return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
-  } catch {
-    return null;
-  }
-}
-function saveSession(s) {
-  try {
-    localStorage.setItem(SESSION_KEY, JSON.stringify(s));
-  } catch {
-    /* private mode */
-  }
-}
-function clearSession() {
-  try {
-    localStorage.removeItem(SESSION_KEY);
-  } catch {
-    /* ignore */
-  }
-}
-
-// ---------- OAuth (mirrors the official app: OauthService in the APK bundle) ----------
-
-function requireSecret() {
-  if (!CLIENT_SECRET) throw new Error('falta clientSecret a public/config.js');
-}
-
-function randomUid() {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-// Step 1 of phone login: asks the backend to send an SMS code.
-// securityHash = base64(secret + timestamp + uid), as in the official app.
-async function sendSmsCode(prefix, phone) {
-  requireSecret();
-  const timestamp = Date.now().toString();
-  const uid = randomUid();
-  const securityHash = btoa(CLIENT_SECRET + timestamp + uid);
-  const res = await fetch(`${API}/oauth/deviceNumber?clientId=${CLIENT_ID}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ hash: '', prefix, deviceNumber: phone, locale: LOCALE, securityHash, timestamp, uid }),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-}
-
-// Password grant (email + password, or phone@code) and refresh_token grant.
-async function requestToken(fields) {
-  requireSecret();
-  const form = new URLSearchParams({ client_id: CLIENT_ID, ...fields });
-  const res = await fetch(`${API}/oauth/token?client_id=${CLIENT_ID}`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Basic ${btoa(`${CLIENT_ID}:${CLIENT_SECRET}`)}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: form.toString(),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error_description || data.error || `HTTP ${res.status}`);
-  return data;
-}
-
-async function refreshTokens() {
-  const tokens = await requestToken({ grant_type: 'refresh_token', refresh_token: state.session.refresh_token });
-  state.session = { ...state.session, ...pickTokens(tokens) };
-  saveSession(state.session);
-}
-
-function pickTokens(t) {
-  return {
-    access_token: t.access_token,
-    refresh_token: t.refresh_token,
-    token_type: t.token_type || 'Bearer',
-    userId: t.userId,
-  };
-}
-
-// ---------- taxi API ----------
-
-async function apiFetch(path, { method = 'GET', body, query } = {}, retry = true) {
-  const url = new URL(API + path);
-  if (query) for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
-  const headers = {};
-  if (state.session) headers.Authorization = `${state.session.token_type} ${state.session.access_token}`;
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const res = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
-
-  if (res.status === 401 && retry && state.session?.refresh_token) {
-    await refreshTokens();
-    return apiFetch(path, { method, body, query }, false);
-  }
-  const text = await res.text();
-  let data;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    data = text;
-  }
-  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status, data });
-  return data;
-}
+/** @param {unknown} err */
+const errorText = (err) => (err instanceof Error ? err.message : String(err));
 
 // ---------- auth flows ----------
 
+/** @param {any} tokens a token response */
 async function finishLogin(tokens) {
   const session = pickTokens(tokens);
   state.session = session;
   try {
-    session.user = await apiFetch(`/users/${encodeURIComponent(session.userId)}`);
+    session.user = await api.request(`/users/${encodeURIComponent(session.userId)}`);
   } catch {
     session.user = null; // not needed for booking
   }
-  saveSession(session);
+  writeJson(KEYS.session, session);
   showBooking();
   resumeActiveBooking();
 }
 
+/** @param {SubmitEvent} e */
 async function onSmsSend(e) {
   e.preventDefault();
   setError('login-error', '');
-  const f = new FormData(e.target);
-  const prefix = f.get('prefix').trim();
-  const phone = f.get('phone').trim();
+  const f = new FormData(/** @type {HTMLFormElement} */ (e.target));
+  const prefix = String(f.get('prefix')).trim();
+  const phone = String(f.get('phone')).trim();
   try {
-    await sendSmsCode(prefix, phone);
+    await api.sendSmsCode({ prefix, phone, locale: getLocale() });
     state.smsIdentity = { prefix, phone };
     $('#code-row').classList.remove('hidden');
     $('#verify-sms-btn').classList.remove('hidden');
   } catch (err) {
-    setError('login-error', `No s'ha pogut enviar el codi: ${err.message}`);
+    setError('login-error', t('login.sendFailed', { error: errorText(err) }));
   }
 }
 
 async function onSmsVerify() {
   setError('login-error', '');
-  if (!state.smsIdentity) return setError('login-error', 'Primer demana el codi.');
-  const code = new FormData($('#login-sms')).get('code').trim();
+  if (!state.smsIdentity) return setError('login-error', t('login.askCodeFirst'));
+  const code = String(new FormData($('#login-sms')).get('code')).trim();
   try {
-    const tokens = await requestToken({
+    const tokens = await api.requestToken({
       grant_type: 'password',
       username: `${state.smsIdentity.prefix}@${state.smsIdentity.phone}`,
       password: code,
     });
     await finishLogin(tokens);
   } catch (err) {
-    setError('login-error', `Codi incorrecte o error: ${err.message}`);
+    setError('login-error', t('login.codeFailed', { error: errorText(err) }));
   }
 }
 
+/** @param {SubmitEvent} e */
 async function onPasswordLogin(e) {
   e.preventDefault();
   setError('login-error', '');
-  const f = new FormData(e.target);
+  const f = new FormData(/** @type {HTMLFormElement} */ (e.target));
   try {
-    const tokens = await requestToken({
+    const tokens = await api.requestToken({
       grant_type: 'password',
-      username: f.get('email'),
-      password: f.get('password'),
+      username: String(f.get('email')),
+      password: String(f.get('password')),
     });
     await finishLogin(tokens);
   } catch (err) {
-    setError('login-error', `No s'ha pogut entrar: ${err.message}`);
+    setError('login-error', t('login.failed', { error: errorText(err) }));
   }
 }
 
 function logout() {
   leaveTrip(); // the stored booking stays, so the same user picks it up again after signing in
   state.session = null;
-  clearSession();
+  removeItem(KEYS.session);
   showLogin();
 }
 
-// ---------- views ----------
+// ---------- screens ----------
 
 function showLogin() {
-  $('#booking-view').classList.add('hidden');
-  $('#history-view').classList.add('hidden');
-  $('#token-view').classList.add('hidden');
-  $('#login-view').classList.remove('hidden');
-  $('#logout-btn').classList.add('hidden');
-  $('#history-btn').classList.add('hidden');
-  $('#token-btn').classList.remove('hidden');
+  showView('login');
+  setSignedIn(false);
 }
 
 function showBooking() {
-  $('#login-view').classList.add('hidden');
-  $('#history-view').classList.add('hidden');
-  $('#token-view').classList.add('hidden');
-  $('#booking-view').classList.remove('hidden');
-  $('#logout-btn').classList.remove('hidden');
-  $('#history-btn').classList.remove('hidden');
-  $('#token-btn').classList.remove('hidden');
+  showView('booking');
+  setSignedIn(true);
   initMap();
   setTimeout(() => state.map.invalidateSize(), 0);
 }
 
-function setError(id, msg) {
-  const el = document.getElementById(id);
-  el.textContent = msg;
-  el.classList.toggle('hidden', !msg);
+function showHistory() {
+  showView('history');
+  loadHistory();
 }
 
-// ---------- map (OpenStreetMap via Leaflet, no proprietary SDK) ----------
+// Back to booking from history or the session screen: the map keeps its points.
+function backToBooking() {
+  showView('booking');
+  if (state.map) setTimeout(() => state.map.invalidateSize(), 0);
+}
+
+// ---------- map and points ----------
 
 function initMap() {
   if (state.map) return;
-  state.map = L.map('map').setView([41.3874, 2.1686], 13); // Barcelona
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: '&copy; OpenStreetMap contributors',
-  }).addTo(state.map);
-  state.map.on('click', async (e) => {
+  state.map = addOsmTiles(L.map('map').setView(BARCELONA, 13));
+  state.map.on('click', async (/** @type {any} */ e) => {
     if (!state.pickMode) return;
     const kind = state.pickMode;
     setPickMode(null);
     const { lat, lng } = e.latlng;
     const token = ++state.pickSeq[kind];
     resetQuote(); // the shown prices are for the point being replaced
-    $('#map-hint').textContent = "Buscant l'adreça…";
+    $('#map-hint').textContent = t('map.findingAddress');
     const address = await reverseGeocode(lat, lng);
     // Dropped if the field was changed meanwhile, a booking started, or the user signed out.
     if (token !== state.pickSeq[kind] || tripBusy() || !state.session) return;
     setPoint(kind, { lat, lng, address });
-    $('#map-hint').textContent = 'Punt seleccionat. Pots arrossegar el marcador per ajustar-lo.';
+    $('#map-hint').textContent = t('map.pointChosen');
   });
 }
 
-// kind: 'origin' | 'destination' | null. The next map click sets that point.
+/** @param {PointKind | null} kind the next map click sets that point */
 function setPickMode(kind) {
   state.pickMode = kind;
   document
     .querySelectorAll('[data-pick]')
-    .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pick === kind)));
+    .forEach((b) => b.setAttribute('aria-pressed', String(/** @type {HTMLElement} */ (b).dataset.pick === kind)));
   $('#map').classList.toggle('picking', Boolean(kind));
   $('#map-hint').textContent = kind
-    ? `Fes clic al mapa per triar ${kind === 'origin' ? "l'origen" : 'la destinació'}. Esc per cancel·lar.`
-    : DEFAULT_HINT;
+    ? t(kind === 'origin' ? 'map.pickOrigin' : 'map.pickDestination')
+    : t('trip.defaultHint');
 }
 
+/** @param {PointKind} kind @param {{ lat: number, lng: number, address: string | null }} p */
 function setPoint(kind, { lat, lng, address }) {
   state.pickSeq[kind]++;
-  // x = longitude, y = latitude (the official app sends them as strings)
-  state[kind] = { x: String(lng), y: String(lat), address: address || `${lat.toFixed(5)}, ${lng.toFixed(5)}` };
-  document.querySelector(`[name="${kind}"]`).value = state[kind].address;
+  const point = { x: String(lng), y: String(lat), address: address || `${lat.toFixed(5)}, ${lng.toFixed(5)}` };
+  state[kind] = point;
+  $(`[name="${kind}"]`).value = point.address;
   clearResults(kind);
-  if (state.markers[kind]) state.markers[kind].remove();
+  state.markers[kind]?.remove();
   const marker = L.marker([lat, lng], {
-    title: kind === 'origin' ? 'Origen' : 'Destinació',
+    title: t(kind === 'origin' ? 'trip.origin' : 'trip.destination'),
     draggable: true,
   }).addTo(state.map);
   // While the marker is being moved, the shown prices no longer match it.
@@ -346,15 +257,15 @@ function setPoint(kind, { lat, lng, address }) {
     // Use the new coordinates straight away, so nothing can be priced or booked for the old ones.
     const p = marker.getLatLng();
     setPoint(kind, { lat: p.lat, lng: p.lng, address: null });
-    const point = state[kind];
-    point.addressPending = true; // Reserva waits for the street address
+    const moving = /** @type {Point} */ (state[kind]);
+    moving.addressPending = true; // Reserva waits for the street address
     const token = state.pickSeq[kind];
     const moved = await reverseGeocode(p.lat, p.lng);
-    point.addressPending = false;
+    moving.addressPending = false;
     // On a failed lookup the coordinates stay as the address, as for a map click.
     if (!moved || token !== state.pickSeq[kind] || tripBusy()) return;
-    state[kind].address = moved; // same point, so the prices still apply
-    document.querySelector(`[name="${kind}"]`).value = moved;
+    moving.address = moved; // same point, so the prices still apply
+    $(`[name="${kind}"]`).value = moved;
   });
   state.markers[kind] = marker;
   resetQuote();
@@ -362,10 +273,11 @@ function setPoint(kind, { lat, lng, address }) {
   if (state.origin && state.destination) getEstimate();
 }
 
+/** @param {PointKind} kind */
 function clearPoint(kind) {
   state.pickSeq[kind]++;
   state[kind] = null;
-  if (state.markers[kind]) state.markers[kind].remove();
+  state.markers[kind]?.remove();
   delete state.markers[kind];
   resetQuote();
   refreshEstimateButton();
@@ -376,9 +288,9 @@ function resetQuote() {
   state.estimateSeq++;
   state.quote = null;
   state.services = [];
-  state.info = {};
+  state.route = {};
   state.selectedService = null;
-  if (state.routeLine) state.routeLine.remove();
+  state.routeLine?.remove();
   state.routeLine = null;
   $('#services').innerHTML = '';
   $('#book-btn').classList.add('hidden');
@@ -386,6 +298,7 @@ function resetQuote() {
   setError('booking-error', '');
 }
 
+/** @param {number} lat @param {number} lng @returns {Promise<string | null>} */
 async function reverseGeocode(lat, lng) {
   try {
     const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`);
@@ -396,7 +309,10 @@ async function reverseGeocode(lat, lng) {
   }
 }
 
+/** @typedef {{ display_name: string, lat: string, lon: string, osm_type: string, osm_id: number }} SearchHit */
+
 // City results first, then the rest of the metro area, without repeats.
+/** @param {string} q @returns {Promise<SearchHit[]>} */
 async function searchAddress(q) {
   const [city, metro] = await Promise.all([
     fetch(nominatimSearchUrl(q, CITY_BOX, true)).then((r) => r.json()),
@@ -407,8 +323,10 @@ async function searchAddress(q) {
 
 // ---------- address search ----------
 
-const resultsBox = (kind) => document.querySelector(`[data-results="${kind}"]`);
+/** @param {PointKind} kind @returns {HTMLElement} */
+const resultsBox = (kind) => $(`[data-results="${kind}"]`);
 
+/** @param {PointKind} kind */
 function clearResults(kind) {
   clearTimeout(state.searchTimers[kind]);
   state.searchSeq[kind]++; // a search still in flight will not show its results
@@ -416,6 +334,7 @@ function clearResults(kind) {
 }
 
 // Searches the text in one field and lists the hits under that field.
+/** @param {PointKind} kind */
 async function searchField(kind) {
   clearTimeout(state.searchTimers[kind]);
   const results = resultsBox(kind);
@@ -423,13 +342,13 @@ async function searchField(kind) {
   const q = input.value.trim();
   if (!q) return clearResults(kind);
   const seq = ++state.searchSeq[kind];
-  results.textContent = 'Cercant…';
+  results.textContent = t('search.searching');
   try {
     const hits = await searchAddress(q);
     if (seq !== state.searchSeq[kind]) return; // the text changed meanwhile
     results.innerHTML = '';
     if (!hits.length) {
-      results.textContent = 'Cap resultat. Prova amb una altra adreça o tria el punt al mapa.';
+      results.textContent = t('search.noResults');
       return;
     }
     for (const h of hits) {
@@ -445,29 +364,33 @@ async function searchField(kind) {
       results.appendChild(b);
     }
   } catch (err) {
-    if (seq === state.searchSeq[kind]) results.textContent = `Error de cerca: ${err.message}`;
+    if (seq === state.searchSeq[kind]) results.textContent = t('search.failed', { error: errorText(err) });
   }
 }
 
 // Arrow keys move through the hits, Escape goes back to the field.
+/** @param {KeyboardEvent} e @param {PointKind} kind @param {HTMLElement} btn */
 function onResultKey(e, kind, btn) {
   const input = $(`[name="${kind}"]`);
   if (e.key === 'ArrowDown') {
     e.preventDefault();
-    btn.nextElementSibling?.focus();
+    /** @type {HTMLElement | null} */ (btn.nextElementSibling)?.focus();
   } else if (e.key === 'ArrowUp') {
     e.preventDefault();
-    (btn.previousElementSibling || input).focus();
+    const previous = /** @type {HTMLElement | null} */ (btn.previousElementSibling);
+    (previous || input).focus();
   } else if (e.key === 'Escape') {
     clearResults(kind);
     input.focus();
   }
 }
 
+/** @param {PointKind} kind */
 function onAddressInput(kind) {
   const input = $(`[name="${kind}"]`);
   // The text no longer names the chosen point, so forget the point and its prices.
-  if (state[kind] && input.value !== state[kind].address) clearPoint(kind);
+  const point = state[kind];
+  if (point && input.value !== point.address) clearPoint(kind);
   else state.pickSeq[kind]++; // a map click or location lookup still running must not overwrite the text
   clearTimeout(state.searchTimers[kind]);
   if (input.value.trim().length < 3) {
@@ -478,6 +401,7 @@ function onAddressInput(kind) {
   state.searchTimers[kind] = setTimeout(() => searchField(kind), 1000);
 }
 
+/** @param {KeyboardEvent} e @param {PointKind} kind */
 function onAddressKey(e, kind) {
   if (e.key === 'Enter') {
     e.preventDefault();
@@ -496,12 +420,12 @@ function onAddressKey(e, kind) {
 function useMyLocation() {
   const box = resultsBox('origin');
   if (!navigator.geolocation) {
-    box.textContent = 'Aquest navegador no pot donar la ubicació. Escriu l’adreça o tria-la al mapa.';
+    box.textContent = t('locate.unsupported');
     return;
   }
   const btn = $('#locate-btn');
   btn.disabled = true;
-  box.textContent = 'Buscant la teva ubicació…';
+  box.textContent = t('locate.searching');
   const token = ++state.pickSeq.origin;
   resetQuote(); // the shown prices are for the origin being replaced
   const stale = () => token !== state.pickSeq.origin || tripBusy() || !state.session;
@@ -517,10 +441,7 @@ function useMyLocation() {
     (err) => {
       btn.disabled = tripBusy();
       if (stale()) return;
-      box.textContent =
-        err.code === err.PERMISSION_DENIED
-          ? "Has denegat l'accés a la ubicació. Pots activar-lo a la configuració del navegador."
-          : "No s'ha pogut obtenir la ubicació. Torna-ho a provar o escriu l'adreça.";
+      box.textContent = t(err.code === err.PERMISSION_DENIED ? 'locate.denied' : 'locate.failed');
     },
     { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
   );
@@ -531,9 +452,10 @@ function refreshEstimateButton() {
 }
 
 // While a booking is active, the trip can't be changed and a second one can't be started.
+/** @param {boolean} locked @param {{ keepQuote?: boolean }} [options] keepQuote: leave the prices and Reserva */
 function setTripLocked(locked, { keepQuote = false } = {}) {
   if (locked) setPickMode(null);
-  for (const kind of ['origin', 'destination']) {
+  for (const kind of /** @type {PointKind[]} */ (['origin', 'destination'])) {
     if (locked) clearResults(kind);
     const dragging = state.markers[kind]?.dragging;
     if (dragging) {
@@ -543,21 +465,19 @@ function setTripLocked(locked, { keepQuote = false } = {}) {
   }
   $('#address-form')
     .querySelectorAll('input, button')
-    .forEach((el) => (el.disabled = locked));
+    .forEach((/** @type {HTMLInputElement} */ el) => (el.disabled = locked));
   $('#services').classList.toggle('locked', locked);
   if (locked || !keepQuote) $('#book-btn').classList.add('hidden');
   if (!locked && !keepQuote) resetQuote();
   refreshEstimateButton();
-  $('#map-hint').textContent = locked
-    ? 'Tens una reserva en curs. Cancel·la-la o espera que acabi per demanar-ne una altra.'
-    : DEFAULT_HINT;
+  $('#map-hint').textContent = t(locked ? 'map.tripLocked' : 'trip.defaultHint');
 }
 
 // Stops tracking on this page and frees the form, without forgetting the stored booking.
 function leaveTrip() {
   stopPolling();
   state.bookingId = null;
-  clearTripMarkers();
+  state.tracking = clearTracking(state.tracking);
   $('#cancel-btn').classList.add('hidden');
   $('#booking-status').textContent = '';
   showPaymentLink(null);
@@ -565,6 +485,7 @@ function leaveTrip() {
 }
 
 // The 3DS2 link has its own line, so status updates from polling don't remove it.
+/** @param {string | null} url */
 function showPaymentLink(url) {
   const box = $('#payment-link');
   box.textContent = '';
@@ -574,21 +495,21 @@ function showPaymentLink(url) {
   a.href = url;
   a.target = '_blank';
   a.rel = 'noopener';
-  a.textContent = 'obre la pàgina de pagament 3DS2';
-  box.append('Cal confirmar el pagament: ', a);
+  a.textContent = t('booking.paymentLink');
+  box.append(t('booking.paymentNeeded'), a);
 }
 
 // The trip is over: forget it and free the form for a new one. The last status line stays.
 function endTrip() {
   const status = $('#booking-status').textContent;
-  clearActiveBooking();
+  removeItem(KEYS.activeBooking);
   leaveTrip();
   $('#booking-status').textContent = status;
 }
 
 // Picks up tracking of this user's booking from a previous visit or sign-in.
 function resumeActiveBooking() {
-  const active = readActiveBooking();
+  const active = parseActiveBooking(readItem(KEYS.activeBooking));
   if (!active || state.bookingId) return;
   // A booking stored by another account stays for that account.
   if (active.userId != null && String(active.userId) !== String(state.session?.userId)) return;
@@ -605,32 +526,23 @@ async function getEstimate() {
   resetQuote();
   const seq = state.estimateSeq;
   const { origin, destination } = state;
-  $('#services').textContent = 'Calculant…';
+  $('#services').textContent = t('estimate.loading');
   $('#estimate-btn').disabled = true;
   try {
-    const data = await apiFetch('/booking/data-request', {
-      query: {
-        departureX: origin.x,
-        departureY: origin.y,
-        arrivalX: destination.x,
-        arrivalY: destination.y,
-        date: new Date().toISOString(),
-        metodePagament: 0, // 0 = cash (Efectiu)
-        detallMetodePagament: 0,
-        immediat: true,
-      },
+    const raw = await api.request('/booking/data-request', {
+      query: buildEstimateQuery(origin, destination, new Date()),
     });
     if (seq !== state.estimateSeq) return; // the points changed while waiting
-    const taxi = (data.groupService || []).find((g) => g.profileId === 0);
-    state.services = taxi?.services || [];
-    state.info = data.info || {};
+    const estimate = normalizeEstimate(raw);
+    state.services = estimate.services;
+    state.route = estimate.route;
     state.quote = { origin, destination };
     renderServices();
-    drawRoute(state.info.wkt);
+    state.routeLine = drawRoute(state.map, state.routeLine, estimate.route.wkt);
   } catch (err) {
     if (seq !== state.estimateSeq) return;
     $('#services').textContent = '';
-    setError('booking-error', `No s'han pogut obtenir preus: ${err.message}`);
+    setError('booking-error', t('estimate.failed', { error: errorText(err) }));
   } finally {
     refreshEstimateButton();
   }
@@ -640,23 +552,25 @@ function renderServices() {
   const box = $('#services');
   box.innerHTML = '';
   if (!state.services.length) {
-    box.textContent = 'Cap servei disponible per a aquest trajecte.';
+    box.textContent = t('estimate.none');
     return;
   }
+  const locale = getLocale();
   for (const s of state.services) {
     const el = document.createElement('div');
     el.className = 'service';
-    const title = (s.title && (s.title[LOCALE] || s.title.es || s.title.en)) || `Servei ${s.id}`;
+    const title = pickText(s.title, locale) || t('service.fallbackTitle', { id: s.id });
+    const capacity = t('service.capacity', { people: s.people ?? '?', luggage: s.luggage ?? '?' });
+    const distance = state.route.distance ? ` · ${formatDistance(state.route.distance, locale)}` : '';
     el.innerHTML =
       `<div>${escapeHtml(title)}</div><div class="price">${escapeHtml(formatPrice(s))}</div>` +
-      `<div class="meta">${escapeHtml(s.people ?? '?')} persones · ${escapeHtml(s.bagagge ?? '?')} maletes` +
-      (state.info.distance ? ` · ${escapeHtml(formatDistance(state.info.distance, LOCALE))}` : '') +
-      '</div>';
+      `<div class="meta">${escapeHtml(capacity + distance)}</div>`;
     el.addEventListener('click', () => selectService(s, el));
     box.appendChild(el);
   }
 }
 
+/** @param {Service} s @param {HTMLElement} el */
 function selectService(s, el) {
   if (tripBusy()) return;
   state.selectedService = s;
@@ -668,61 +582,41 @@ function selectService(s, el) {
 }
 
 async function createBooking() {
-  if (!state.selectedService || tripBusy()) return;
+  if (!state.selectedService || tripBusy() || !state.session) return;
   setError('booking-error', '');
-  if (!quoteMatches(state.quote, state.origin, state.destination)) {
+  const { origin, destination } = state;
+  if (!origin || !destination || !quoteMatches(state.quote, origin, destination)) {
     resetQuote();
     refreshEstimateButton();
-    return setError('booking-error', 'Les adreces han canviat. Torna a calcular els preus.');
+    return setError('booking-error', t('booking.addressesChanged'));
   }
-  const s = state.selectedService;
-  const body = {
-    responseVersion: 1,
-    requestHash: `${state.session.userId}${s.id}${Date.now()}`,
+  const body = buildBookingRequest({
     userId: state.session.userId,
-    date: new Date().toISOString(),
-    departureX: state.origin.x,
-    departureY: state.origin.y,
-    departureAddress: state.origin.address,
-    arrivalX: state.destination.x,
-    arrivalY: state.destination.y,
-    arrivalAddress: state.destination.address,
-    inmediate: true,
-    type: +s.id,
-    comments: '',
-    motiu: null,
-    paymentMethod: 0, // cash
-    detallMetodePagament: 0,
-    chanel: 0, // integer enum: 0 = Android, 1 = iOS (backend rejects strings)
-    recorregut: state.info.wkt,
-    distance: state.info.distance,
-    time: state.info.time,
-    key: s.key || null,
-    price: s.price,
-    priceEstimateMin: s.priceStimate?.[0],
-    priceEstimateMax: s.priceStimate?.[1],
-    passatgeNom: null,
-    passatgeTelf: null,
-    fixat: false,
-  };
-  if (state.origin.addressPending || state.destination.addressPending) {
-    return setError('booking-error', "Encara estem buscant l'adreça. Torna-ho a provar en un moment.");
+    origin,
+    destination,
+    service: state.selectedService,
+    route: /** @type {RouteInfo} */ (state.route),
+    now: new Date(),
+  });
+  if (origin.addressPending || destination.addressPending) {
+    return setError('booking-error', t('booking.addressPending'));
   }
   // Lock before sending, so the trip can't change and a second booking can't start meanwhile.
   state.bookingInFlight = true;
   setTripLocked(true);
-  $('#booking-status').textContent = 'Enviant la reserva…';
+  $('#booking-status').textContent = t('booking.sending');
   const userId = state.session.userId;
   // Signed out, or another session imported, while the request was out.
   const sessionChanged = () => String(state.session?.userId) !== String(userId);
   try {
-    const res = await apiFetch('/booking', { method: 'POST', body });
+    const res = await api.request('/booking', { method: 'POST', body });
     state.bookingInFlight = false;
-    saveActiveBooking(res.serviceId, userId); // resumed on that user's next sign-in if they left meanwhile
+    // Resumed on that user's next sign-in if they left meanwhile.
+    writeJson(KEYS.activeBooking, { id: String(res.serviceId), userId });
     if (sessionChanged()) return refreshEstimateButton();
     state.bookingId = res.serviceId;
     setTripLocked(true);
-    $('#booking-status').textContent = `Reserva creada (${res.serviceId}).`;
+    $('#booking-status').textContent = t('booking.created', { id: res.serviceId });
     if (res.payment3ds2 && res.url3ds2) showPaymentLink(res.url3ds2);
     startPolling(); // also after 3DS2, so a failed or abandoned payment (status 55) frees the form
     $('#cancel-btn').classList.remove('hidden');
@@ -733,11 +627,10 @@ async function createBooking() {
     setTripLocked(false, { keepQuote: true });
     $('#book-btn').classList.remove('hidden');
     $('#book-btn').disabled = false;
-    const detail = err.data == null ? '' : typeof err.data === 'string' ? err.data : JSON.stringify(err.data);
-    setError(
-      'booking-error',
-      `No s'ha pogut crear la reserva: ${err.message}${detail ? ` · ${detail.slice(0, 400)}` : ''}`,
-    );
+    const data = /** @type {any} */ (err).data;
+    const detail = data == null ? '' : typeof data === 'string' ? data : JSON.stringify(data);
+    const error = `${errorText(err)}${detail ? ` · ${detail.slice(0, 400)}` : ''}`;
+    setError('booking-error', t('booking.createFailed', { error }));
   }
 }
 
@@ -747,81 +640,26 @@ function startPolling() {
     const id = state.bookingId;
     if (!id) return;
     try {
-      const b = await apiFetch(`/booking/${encodeURIComponent(id)}`);
+      const b = normalizeBooking(await api.request(`/booking/${encodeURIComponent(id)}`));
       if (state.bookingId !== id) return; // the trip ended or changed while waiting
-      const code = b?.status ?? b?.estat;
-      const vehicle = [b?.marca, b?.matricula].filter(Boolean).join(' · ');
       $('#booking-status').textContent =
-        `Estat: ${STATUS_LABELS[code] || `Estat ${code ?? '?'}`}` + (vehicle ? ` — ${vehicle}` : '');
-      drawTracking(b?.tracking);
-      if (code === 5 || code === 6 || code === 55) endTrip();
+        t('booking.status', { status: statusLabel(b.status) }) + (b.vehicle ? ` — ${b.vehicle}` : '');
+      state.tracking = drawTracking(state.map, state.tracking, b.tracking);
+      if (isFinalStatus(b.status)) endTrip();
     } catch (err) {
       if (state.bookingId !== id) return;
-      if (err.status === 403 || err.status === 404) {
+      const status = /** @type {any} */ (err).status;
+      if (status === 403 || status === 404) {
         // This account can't read the booking, so it can't track or cancel it either.
-        $('#booking-status').textContent = "No s'ha trobat la reserva en curs.";
+        $('#booking-status').textContent = t('booking.notFound');
         endTrip();
         return;
       }
-      $('#booking-status').textContent = `No s'ha pogut consultar l'estat: ${err.message}`;
+      $('#booking-status').textContent = t('booking.statusFailed', { error: errorText(err) });
     }
   };
   tick();
-  state.pollTimer = setInterval(tick, 8000);
-}
-
-// The active booking id survives reloads, so tracking can resume (per-browser convenience only).
-const ACTIVE_BOOKING_KEY = 'gw-active-booking';
-function saveActiveBooking(id, userId) {
-  try {
-    localStorage.setItem(ACTIVE_BOOKING_KEY, JSON.stringify({ id: String(id), userId }));
-  } catch {
-    /* ignore */
-  }
-}
-function readActiveBooking() {
-  try {
-    return parseActiveBooking(localStorage.getItem(ACTIVE_BOOKING_KEY));
-  } catch {
-    return null;
-  }
-}
-function clearActiveBooking() {
-  try {
-    localStorage.removeItem(ACTIVE_BOOKING_KEY);
-  } catch {
-    /* ignore */
-  }
-}
-function clearTripMarkers() {
-  if (state.car) {
-    state.car.remove();
-    state.car = null;
-  }
-  if (state.trail) {
-    state.trail.remove();
-    state.trail = null;
-  }
-}
-
-// Shows the taxi's last tracked position (x = lng, y = lat) and its trail.
-function drawTracking(wkt) {
-  if (!wkt || !state.map) return;
-  const nums = [...String(wkt).matchAll(/-?\d+(?:\.\d+)?/g)].map((m) => +m[0]);
-  const pts = [];
-  for (let i = 0; i + 1 < nums.length; i += 2) pts.push([nums[i + 1], nums[i]]);
-  if (!pts.length) return;
-  const last = pts[pts.length - 1];
-  if (state.trail) state.trail.remove();
-  state.trail = L.polyline(pts, { color: '#f2a900', weight: 4, dashArray: '6 6' }).addTo(state.map);
-  if (state.car) {
-    state.car.setLatLng(last);
-  } else {
-    state.car = L.marker(last, {
-      icon: L.divIcon({ className: 'car-icon', html: '🚕', iconSize: [28, 28], iconAnchor: [14, 14] }),
-      title: 'Taxi',
-    }).addTo(state.map);
-  }
+  state.pollTimer = setInterval(tick, POLL_INTERVAL_MS);
 }
 
 function stopPolling() {
@@ -831,160 +669,97 @@ function stopPolling() {
 
 async function cancelBooking() {
   if (!state.bookingId) return;
-  if (!confirm('Vols cancel·lar aquesta reserva?')) return;
+  if (!confirm(t('booking.confirmCancel'))) return;
   try {
-    await apiFetch(`/booking/${encodeURIComponent(state.bookingId)}/cancel`, {
+    await api.request(`/booking/${encodeURIComponent(state.bookingId)}/cancel`, {
       method: 'PUT',
       body: {},
       query: { clientId: CLIENT_ID },
     });
     endTrip();
-    $('#booking-status').textContent = 'Reserva cancel·lada.';
+    $('#booking-status').textContent = t('booking.cancelled');
   } catch (err) {
-    setError('booking-error', `No s'ha pogut cancel·lar: ${err.message}`);
+    setError('booking-error', t('booking.cancelFailed', { error: errorText(err) }));
   }
-}
-
-// Best-effort: draw the route if wkt looks like "LINESTRING(lng lat, ...)".
-function drawRoute(wkt) {
-  if (state.routeLine) state.routeLine.remove();
-  state.routeLine = null;
-  if (!wkt) return;
-  const nums = [...String(wkt).matchAll(/-?\d+(?:\.\d+)?/g)].map((m) => +m[0]);
-  const pts = [];
-  for (let i = 0; i + 1 < nums.length; i += 2) pts.push([nums[i + 1], nums[i]]); // [lat, lng]
-  if (pts.length < 2) return;
-  state.routeLine = L.polyline(pts, { color: '#1f8a4c', weight: 5 }).addTo(state.map);
-  state.map.fitBounds(state.routeLine.getBounds(), { padding: [30, 30] });
 }
 
 // ---------- history (taxi bookings: GET /booking-rent/user/{id}, details: GET /booking/{id}) ----------
 
-const PAYMENT_LABELS = { 0: 'Efectiu', 1: 'Targeta', 2: 'Empresa', 3: 'Efectiu i empresa', 4: 'TPV' };
-
-function showHistory() {
-  $('#booking-view').classList.add('hidden');
-  $('#history-view').classList.remove('hidden');
-  loadHistory();
-}
-
-function showBookingFromHistory() {
-  $('#history-view').classList.add('hidden');
-  $('#booking-view').classList.remove('hidden');
-  if (state.map) setTimeout(() => state.map.invalidateSize(), 0);
-}
-
 async function loadHistory() {
+  if (!state.session) return;
   const list = $('#history-list');
-  list.textContent = 'Carregant…';
+  list.textContent = t('history.loading');
   try {
-    const data = await apiFetch(`/booking-rent/user/${encodeURIComponent(state.session.userId)}`, {
+    const raw = await api.request(`/booking-rent/user/${encodeURIComponent(state.session.userId)}`, {
       query: { size: 50 },
     });
-    const bookings = (data && data.booking) || [];
+    const bookings = normalizeHistory(raw);
     if (!bookings.length) {
-      list.textContent = 'No tens reserves.';
+      list.textContent = t('history.empty');
       return;
     }
+    const locale = getLocale();
     list.innerHTML = '';
     for (const b of bookings) {
       const row = document.createElement('button');
       row.type = 'button';
       row.className = 'history-row';
       row.innerHTML =
-        `<span class="when">${escapeHtml(formatDate(b.dataServei, LOCALE))}</span>` +
-        `<span class="route">${escapeHtml(shortAddress(b.origenAddress))} → ${escapeHtml(shortAddress(b.destiAddress))}</span>` +
-        `<span class="status">${escapeHtml(STATUS_LABELS[b.estat] || `Estat ${b.estat}`)}</span>`;
+        `<span class="when">${escapeHtml(formatDate(b.date, locale))}</span>` +
+        `<span class="route">${escapeHtml(shortAddress(b.originAddress))} → ${escapeHtml(shortAddress(b.destinationAddress))}</span>` +
+        `<span class="status">${escapeHtml(statusLabel(b.status))}</span>`;
       row.addEventListener('click', () => loadBookingDetail(b.id));
       list.appendChild(row);
     }
   } catch (err) {
-    list.textContent = `No s'ha pogut carregar l'historial: ${err.message}`;
+    list.textContent = t('history.failed', { error: errorText(err) });
   }
 }
 
+/** @param {string | number} id */
 async function loadBookingDetail(id) {
   const box = $('#history-detail');
-  box.textContent = 'Carregant…';
+  box.textContent = t('history.loading');
   try {
-    const b = await apiFetch(`/booking/${encodeURIComponent(id)}`);
+    const b = normalizeBooking(await api.request(`/booking/${encodeURIComponent(id)}`));
+    const locale = getLocale();
+    /** @type {[string, unknown][]} label key, value */
     const rows = [
-      ['Reserva', b.id],
-      ['Data', formatDate(b.dataServei, LOCALE)],
-      ['Estat', STATUS_LABELS[b.estat] || `Estat ${b.estat}`],
-      ['Servei', (b.tipusServeiI18n && (b.tipusServeiI18n[LOCALE] || b.tipusServeiI18n.es)) || ''],
-      ['Origen', b.origenAddress],
-      ['Destinació', b.destiAddress],
-      ['Preu estimat', b.importEstimatMin != null ? `${b.importEstimatMin} – ${b.importEstimatMax} €` : ''],
-      ['Preu final', +b.import > 0 ? `${b.import} €` : ''],
-      ['Distància estimada', b.distanciaEstimada ? formatDistance(b.distanciaEstimada, LOCALE) : ''],
-      ['Durada estimada', b.duradaEstimada || ''],
-      ['Distància real', +b.realDistance > 0 ? formatDistance(b.realDistance, LOCALE) : ''],
-      ['Durada real', b.realDuration || ''],
-      ['Vehicle', [b.marca, b.matricula].filter(Boolean).join(' · ')],
-      ['Pagament', PAYMENT_LABELS[b.metodePagament] || ''],
-      ['Assignada', formatDate(b.dataAssignacio, LOCALE)],
-      ['Finalitzada', formatDate(b.dataFinalitzacio, LOCALE)],
-      ['Cancel·lada', formatDate(b.dataCancelacio, LOCALE)],
-    ].filter(([, v]) => v !== '' && v != null);
+      ['detail.id', b.id],
+      ['detail.date', formatDate(b.date, locale)],
+      ['detail.status', statusLabel(b.status)],
+      ['detail.service', pickText(b.serviceName, locale)],
+      ['detail.origin', b.originAddress],
+      ['detail.destination', b.destinationAddress],
+      ['detail.estimatedPrice', b.estimatedPrice ? `${b.estimatedPrice.min} – ${b.estimatedPrice.max} €` : ''],
+      ['detail.finalPrice', b.finalPrice != null ? `${b.finalPrice} €` : ''],
+      ['detail.estimatedDistance', b.estimatedDistance ? formatDistance(b.estimatedDistance, locale) : ''],
+      ['detail.estimatedDuration', b.estimatedDuration || ''],
+      ['detail.realDistance', b.realDistance != null ? formatDistance(b.realDistance, locale) : ''],
+      ['detail.realDuration', b.realDuration || ''],
+      ['detail.vehicle', b.vehicle],
+      ['detail.payment', paymentLabel(b.paymentMethod)],
+      ['detail.assigned', formatDate(b.assignedAt, locale)],
+      ['detail.finished', formatDate(b.finishedAt, locale)],
+      ['detail.cancelled', formatDate(b.cancelledAt, locale)],
+    ];
+    const shown = rows.filter(([, v]) => v !== '' && v != null);
+    const legend = t(b.hasDestination ? 'history.legendBoth' : 'history.legendGps');
     box.innerHTML =
-      `<dl class="details">${rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join('')}</dl>` +
-      (hasPlannedRoute(b)
-        ? '<p class="hint trip-legend">Línia verda: recorregut GPS real · discontínua: ruta prevista</p>'
-        : '<p class="hint trip-legend">Línia verda: recorregut GPS real</p>') +
+      `<dl class="details">${shown.map(([k, v]) => `<dt>${escapeHtml(t(k))}</dt><dd>${escapeHtml(v)}</dd>`).join('')}</dl>` +
+      `<p class="hint trip-legend">${escapeHtml(legend)}</p>` +
       '<div id="trip-map" class="trip-map"></div>';
-    drawTripMap(b);
+    state.tripMap = drawTripMap($('#trip-map'), state.tripMap, b);
   } catch (err) {
-    box.textContent = `No s'han pogut carregar els detalls: ${err.message}`;
+    box.textContent = t('history.detailFailed', { error: errorText(err) });
   }
-}
-
-let tripMap = null;
-
-// Draws the real GPS trail of a finished or cancelled trip, plus the planned route.
-function drawTripMap(b) {
-  const el = document.getElementById('trip-map');
-  if (!el) return;
-  const gps = parseLineString(b.tracking);
-  const planned = hasPlannedRoute(b) ? parseLineString(b.recorregutEstimat) : [];
-  if (gps.length < 2 && planned.length < 2) {
-    el.textContent = 'Aquesta reserva no té dades GPS.';
-    return;
-  }
-  if (tripMap) {
-    tripMap.remove();
-    tripMap = null;
-  }
-  tripMap = L.map(el);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: '&copy; OpenStreetMap contributors',
-  }).addTo(tripMap);
-  if (planned.length > 1) {
-    L.polyline(planned, { color: '#7a8a80', weight: 3, dashArray: '4 6' }).addTo(tripMap);
-  }
-  if (gps.length > 1) {
-    L.polyline(gps, { color: '#1f8a4c', weight: 5 }).addTo(tripMap);
-  }
-  const start = gps[0] || planned[0];
-  const end = gps[gps.length - 1] || planned[planned.length - 1];
-  L.circleMarker(start, { radius: 7, color: '#1f8a4c', fillColor: '#1f8a4c', fillOpacity: 1 })
-    .bindTooltip('Inici')
-    .addTo(tripMap);
-  L.circleMarker(end, { radius: 7, color: '#b3261e', fillColor: '#b3261e', fillOpacity: 1 })
-    .bindTooltip('Final')
-    .addTo(tripMap);
-  tripMap.fitBounds(L.latLngBounds([...gps, ...planned]), { padding: [20, 20] });
 }
 
 // ---------- token export and import ----------
 // The token is the session's bearer token. Export only the fields needed to sign in again (no personal data).
 
 function showTokenView() {
-  $('#login-view').classList.add('hidden');
-  $('#booking-view').classList.add('hidden');
-  $('#history-view').classList.add('hidden');
-  $('#token-view').classList.remove('hidden');
+  showView('token');
   $('#token-export').classList.toggle('hidden', !state.session);
   $('#token-status').textContent = '';
   setError('token-error', '');
@@ -999,7 +774,7 @@ function hideRevealedToken() {
 function closeTokenView() {
   hideRevealedToken();
   $('#token-input').value = '';
-  if (state.session) showBookingFromHistory();
+  if (state.session) backToBooking();
   else showLogin();
 }
 
@@ -1017,32 +792,33 @@ function revealToken() {
 async function copyToken() {
   try {
     await navigator.clipboard.writeText($('#token-output').value);
-    $('#token-status').textContent = 'Sessió copiada al porta-retalls.';
+    $('#token-status').textContent = t('token.copied');
   } catch {
-    $('#token-status').textContent = "No s'ha pogut copiar: selecciona el text manualment.";
+    $('#token-status').textContent = t('token.copyFailed');
   }
 }
 
 async function importToken() {
   setError('token-error', '');
   $('#token-status').textContent = '';
-  let t;
+  let parsed;
   try {
-    t = JSON.parse($('#token-input').value.trim());
+    parsed = JSON.parse($('#token-input').value.trim());
   } catch {
-    return setError('token-error', 'El text no és JSON vàlid.');
+    return setError('token-error', t('token.invalidJson'));
   }
-  if (!t || typeof t.access_token !== 'string' || !t.access_token || t.userId == null) {
-    return setError('token-error', 'Falta access_token o userId.');
+  if (!parsed || typeof parsed.access_token !== 'string' || !parsed.access_token || parsed.userId == null) {
+    return setError('token-error', t('token.missingFields'));
   }
-  const session = { ...exportableSession(t), token_type: t.token_type || 'bearer' };
+  /** @type {Session} */
+  const session = { ...exportableSession(parsed), token_type: parsed.token_type || 'bearer' };
   state.session = session;
-  saveSession(session);
+  writeJson(KEYS.session, session);
   leaveTrip(); // the previous account's booking must not keep polling
   $('#token-input').value = '';
   try {
-    session.user = await apiFetch(`/users/${encodeURIComponent(session.userId)}`);
-    saveSession(session);
+    session.user = await api.request(`/users/${encodeURIComponent(session.userId)}`);
+    writeJson(KEYS.session, session);
   } catch {
     session.user = null; // the token may be invalid: the booking view will show errors on use
   }
@@ -1052,10 +828,14 @@ async function importToken() {
 
 // ---------- language ----------
 
+// Texts come from lib/strings.js. A language without its own texts shows the Catalan ones.
+/** @param {string} code */
 function setLocale(code) {
-  LOCALE = code;
+  setI18nLocale(code);
   document.documentElement.lang = code;
   $('#lang-select').value = code;
+  translatePage(document);
+  $('#app-version').title = t('top.version', { version: window.GW_VERSION || 'dev' });
   if (state.services.length) renderServices();
 }
 
@@ -1063,22 +843,22 @@ function setLocale(code) {
 
 function init() {
   const langSelect = $('#lang-select');
+  /** @type {string[]} */
   const supported = [...langSelect.options].map((o) => o.value);
   // Saved choice, then config.js, then Catalan.
-  setLocale(resolveLocale(supported, readLocale(), CFG.locale, 'ca'));
-  const version = window.GW_VERSION || 'dev';
-  $('#app-version').textContent = version.slice(0, 7);
-  $('#app-version').title = `Versió ${version}`;
+  setLocale(resolveLocale(supported, readItem(KEYS.locale), CFG.locale, 'ca'));
+  $('#app-version').textContent = (window.GW_VERSION || 'dev').slice(0, 7);
   langSelect.addEventListener('change', () => {
-    saveLocale(langSelect.value);
+    writeItem(KEYS.locale, langSelect.value);
     setLocale(langSelect.value);
   });
 
   document.querySelectorAll('.tab').forEach((btn) =>
     btn.addEventListener('click', () => {
       document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b === btn));
-      $('#login-sms').classList.toggle('hidden', btn.dataset.tab !== 'sms');
-      $('#login-password').classList.toggle('hidden', btn.dataset.tab !== 'password');
+      const tab = /** @type {HTMLElement} */ (btn).dataset.tab;
+      $('#login-sms').classList.toggle('hidden', tab !== 'sms');
+      $('#login-password').classList.toggle('hidden', tab !== 'password');
       setError('login-error', '');
     }),
   );
@@ -1087,7 +867,7 @@ function init() {
   $('#login-password').addEventListener('submit', onPasswordLogin);
   $('#logout-btn').addEventListener('click', logout);
   $('#history-btn').addEventListener('click', showHistory);
-  $('#history-back-btn').addEventListener('click', showBookingFromHistory);
+  $('#history-back-btn').addEventListener('click', backToBooking);
   $('#token-btn').addEventListener('click', showTokenView);
   $('#login-import-btn').addEventListener('click', showTokenView);
   $('#token-back-btn').addEventListener('click', closeTokenView);
@@ -1097,18 +877,17 @@ function init() {
   $('#token-import-btn').addEventListener('click', importToken);
 
   // The form has no submit button: typing, Enter and the Cerca buttons each search one field.
-  $('#address-form').addEventListener('submit', (e) => e.preventDefault());
-  for (const kind of ['origin', 'destination']) {
+  $('#address-form').addEventListener('submit', (/** @type {Event} */ e) => e.preventDefault());
+  for (const kind of /** @type {PointKind[]} */ (['origin', 'destination'])) {
     const input = $(`[name="${kind}"]`);
     input.addEventListener('input', () => onAddressInput(kind));
-    input.addEventListener('keydown', (e) => onAddressKey(e, kind));
+    input.addEventListener('keydown', (/** @type {KeyboardEvent} */ e) => onAddressKey(e, kind));
     $(`[data-search="${kind}"]`).addEventListener('click', () => searchField(kind));
   }
-  document
-    .querySelectorAll('[data-pick]')
-    .forEach((btn) =>
-      btn.addEventListener('click', () => setPickMode(state.pickMode === btn.dataset.pick ? null : btn.dataset.pick)),
-    );
+  document.querySelectorAll('[data-pick]').forEach((btn) => {
+    const kind = /** @type {PointKind} */ (/** @type {HTMLElement} */ (btn).dataset.pick);
+    btn.addEventListener('click', () => setPickMode(state.pickMode === kind ? null : kind));
+  });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && state.pickMode) setPickMode(null);
   });
@@ -1117,7 +896,7 @@ function init() {
   $('#book-btn').addEventListener('click', createBooking);
   $('#cancel-btn').addEventListener('click', cancelBooking);
 
-  const saved = loadSession();
+  const saved = readJson(KEYS.session);
   if (saved?.access_token) {
     state.session = saved;
     showBooking();

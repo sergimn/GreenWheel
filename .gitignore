@@ -1,3 +1,5 @@
 node_modules/
 # Local tool settings for the preview pane (machine-specific paths).
 .claude/
+test-results/
+playwright-report/

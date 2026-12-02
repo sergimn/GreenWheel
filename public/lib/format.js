@@ -1,18 +1,21 @@
 // Pure helpers used by the UI. No DOM access here, so they can be unit tested.
 
 // Same rule as the official app's DistanceFormatter: values >= 1 are km, otherwise metres.
+/** @param {number | string} raw @param {string} [locale] */
 export function formatDistance(raw, locale = 'ca') {
   const n = +raw;
   if (n >= 1) return `${n.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km`;
   return `${+String(raw).split('.')[1]} m`;
 }
 
+/** @param {{ closedPrice: boolean, price?: number | string | null, priceRange: [number, number] | null }} s */
 export function formatPrice(s) {
   if (s.closedPrice) return `${s.price} €`;
-  const [a, b] = s.priceStimate || [];
+  const [a, b] = s.priceRange || [];
   return `${a} – ${b} €`;
 }
 
+/** @param {string | null | undefined} iso @param {string} [locale] */
 export function formatDate(iso, locale = 'ca') {
   if (!iso) return '';
   const d = new Date(iso);
@@ -20,8 +23,9 @@ export function formatDate(iso, locale = 'ca') {
 }
 
 // First candidate the app supports, otherwise the first supported locale.
+/** @param {string[]} supported @param {...(string | null | undefined)} candidates @returns {string} */
 export function resolveLocale(supported, ...candidates) {
-  return candidates.find((c) => supported.includes(c)) ?? supported[0];
+  return candidates.find((c) => c != null && supported.includes(c)) ?? supported[0];
 }
 
 // Boxes are left,top,right,bottom in lng,lat. The city box is searched first, then the metro area.
@@ -29,6 +33,7 @@ export const CITY_BOX = '2.05,41.48,2.23,41.31';
 export const METRO_BOX = '1.7,41.8,2.5,41.1';
 
 // bounded: only results inside the box. Otherwise results inside the box are listed first.
+/** @param {string} q @param {string} [viewbox] @param {boolean} [bounded] */
 export function nominatimSearchUrl(q, viewbox = METRO_BOX, bounded = false) {
   const params = new URLSearchParams({ format: 'json', limit: '5', viewbox, bounded: bounded ? '1' : '0', q });
   return `https://nominatim.openstreetmap.org/search?${params}`;
@@ -36,6 +41,11 @@ export function nominatimSearchUrl(q, viewbox = METRO_BOX, bounded = false) {
 
 // Joins result lists in order, keeping the first copy of each OSM object. place_id is not stable
 // across queries, so the same object can come back with a different place_id.
+/**
+ * @template {{ osm_type: string, osm_id: number | string }} T
+ * @param {...T[]} lists
+ * @returns {T[]}
+ */
 export function mergeSearchHits(...lists) {
   const seen = new Set();
   const merged = [];
@@ -48,44 +58,65 @@ export function mergeSearchHits(...lists) {
   return merged;
 }
 
+/** @param {string | null | undefined} a */
 export function shortAddress(a) {
   if (!a) return '—';
   return a.length > 45 ? `${a.slice(0, 42)}…` : a;
 }
 
 // The API says "Destino no facilitado" when the passenger gave no destination.
+/** @param {{ destiAddress?: string | null }} b a booking as the API sends it */
 export function hasPlannedRoute(b) {
   return String(b.destiAddress || '').trim() !== 'Destino no facilitado';
 }
 
 // Parses a LINESTRING(lng lat, ...) into Leaflet [lat, lng] pairs.
+/** @param {string | null | undefined} wkt @returns {[number, number][]} */
 export function parseLineString(wkt) {
   const nums = [...String(wkt || '').matchAll(/-?\d+(?:\.\d+)?/g)].map((m) => +m[0]);
+  /** @type {[number, number][]} */
   const pts = [];
   for (let i = 0; i + 1 < nums.length; i += 2) pts.push([nums[i + 1], nums[i]]);
   return pts;
 }
 
+/** @param {unknown} s */
 export function escapeHtml(s) {
   return String(s).replace(
     /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+    (c) =>
+      /** @type {Record<string, string>} */ ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[
+        c
+      ],
   );
 }
 
 // Only the fields needed to sign in again. No personal data.
+/**
+ * @param {{ access_token: string, refresh_token?: string, token_type: string, userId: number | string }} s
+ */
 export function exportableSession(s) {
   return { access_token: s.access_token, refresh_token: s.refresh_token, token_type: s.token_type, userId: s.userId };
 }
 
 // A price quote is only valid for the exact points it was asked for. Points are { x, y } strings.
+/**
+ * @typedef {{ x: string, y: string }} XY
+ * @param {{ origin: XY, destination: XY } | null} quote
+ * @param {XY | null} origin
+ * @param {XY | null} destination
+ */
 export function quoteMatches(quote, origin, destination) {
   if (!quote || !origin || !destination) return false;
-  const same = (a, b) => a.x === b.x && a.y === b.y;
+  const same = (/** @type {XY} */ a, /** @type {XY} */ b) => a.x === b.x && a.y === b.y;
   return same(quote.origin, origin) && same(quote.destination, destination);
 }
 
-// The stored active booking: { id, userId }. Older versions stored only the id, with no user.
+/**
+ * The stored active booking: { id, userId }. Older versions stored only the id, with no user.
+ * @param {string | null} raw
+ * @returns {{ id: string, userId: number | string | null } | null}
+ */
 export function parseActiveBooking(raw) {
   if (!raw) return null;
   try {

@@ -1,0 +1,149 @@
+// The taxi API's responses, turned into objects with clear names. The API mixes Catalan, Spanish and
+// a few typos (priceStimate, bagagge); only this file knows its field names, the UI reads the
+// normalized shapes below.
+import { hasPlannedRoute } from './format.js';
+
+/** Booking status codes, as the official app names them. */
+export const STATUS = Object.freeze({
+  PENDING: 0,
+  PAYMENT_PENDING: 0.5,
+  INTEGRATED: 1,
+  ACCEPTED: 1.25,
+  SEARCHING: 1.5,
+  AWAITING_IMPORT: 1.75,
+  ON_THE_WAY: 2,
+  AT_THE_DOOR: 3,
+  ON_BOARD: 4,
+  FINISHED: 5,
+  CANCELLED: 6,
+  PAYMENT_CANCELLED: 55,
+});
+
+/** Statuses after which a booking never changes again, so tracking stops. */
+export const FINAL_STATUSES = Object.freeze([STATUS.FINISHED, STATUS.CANCELLED, STATUS.PAYMENT_CANCELLED]);
+
+/** @param {unknown} code */
+export function isFinalStatus(code) {
+  return FINAL_STATUSES.includes(/** @type {any} */ (code));
+}
+
+/** Payment method codes. Bookings from this app are always cash. */
+export const PAYMENT = Object.freeze({ CASH: 0, CARD: 1, COMPANY: 2, CASH_AND_COMPANY: 3, POS: 4 });
+
+/** Sales channel codes. The backend only accepts these integers, not strings. */
+export const CHANNEL = Object.freeze({ ANDROID: 0, IOS: 1 });
+
+/** The service group for ordinary taxis in an estimate. */
+export const TAXI_PROFILE_ID = 0;
+
+/**
+ * @typedef {{ x: string, y: string, address: string, addressPending?: boolean }} Point
+ *   x = longitude and y = latitude, as strings like the official app sends them. addressPending: the
+ *   street address is still being looked up.
+ * @typedef {Record<string, string>} I18nText  texts by locale code, as the API sends them
+ *
+ * @typedef {object} Service  one option in a price estimate
+ * @property {number | string} id
+ * @property {string | null} key
+ * @property {I18nText | null} title
+ * @property {number | string | null} people
+ * @property {number | string | null} luggage
+ * @property {boolean} closedPrice  true: price is fixed; false: priceRange is an estimate
+ * @property {number | string | undefined} price
+ * @property {[number, number] | null} priceRange
+ *
+ * @typedef {object} RouteInfo  the planned route an estimate was made for
+ * @property {string | undefined} wkt  LINESTRING(lng lat, ...)
+ * @property {number | string | undefined} distance
+ * @property {number | string | undefined} time
+ *
+ * @typedef {{ services: Service[], route: RouteInfo }} Estimate
+ *
+ * @typedef {object} Booking  a booking, from GET /booking/{id} or the history list
+ * @property {number | string} id
+ * @property {number | null} status  see STATUS
+ * @property {string | null} date
+ * @property {I18nText | null} serviceName
+ * @property {string | null} originAddress
+ * @property {string | null} destinationAddress
+ * @property {boolean} hasDestination  false when the passenger gave no destination
+ * @property {string | null} plannedRoute  WKT, or null when the passenger gave no destination
+ * @property {string | null} tracking  WKT of the real GPS trail
+ * @property {{ min: number | string, max: number | string } | null} estimatedPrice
+ * @property {number | string | null} finalPrice
+ * @property {number | string | null} estimatedDistance
+ * @property {string | null} estimatedDuration
+ * @property {number | string | null} realDistance
+ * @property {string | null} realDuration
+ * @property {string} vehicle  "brand · plate", or empty
+ * @property {number | null} paymentMethod  see PAYMENT
+ * @property {string | null} assignedAt
+ * @property {string | null} finishedAt
+ * @property {string | null} cancelledAt
+ */
+
+/** @param {any} raw @returns {Service} */
+export function normalizeService(raw) {
+  return {
+    id: raw.id,
+    key: raw.key || null,
+    title: raw.title || null,
+    people: raw.people ?? null,
+    luggage: raw.bagagge ?? null,
+    closedPrice: Boolean(raw.closedPrice),
+    price: raw.price,
+    priceRange: Array.isArray(raw.priceStimate) ? [raw.priceStimate[0], raw.priceStimate[1]] : null,
+  };
+}
+
+/** GET /booking/data-request. @param {any} raw @returns {Estimate} */
+export function normalizeEstimate(raw) {
+  const taxi = (raw?.groupService || []).find((/** @type {any} */ g) => g.profileId === TAXI_PROFILE_ID);
+  const info = raw?.info || {};
+  return {
+    services: (taxi?.services || []).map(normalizeService),
+    // Fields the API leaves out stay undefined, so the booking request leaves them out too.
+    route: { wkt: info.wkt, distance: info.distance, time: info.time },
+  };
+}
+
+/** @param {any} v */
+const positive = (v) => (+v > 0 ? v : null);
+
+/** @param {any} raw @returns {Booking} */
+export function normalizeBooking(raw) {
+  const b = raw || {};
+  return {
+    id: b.id,
+    // The status comes as "status" in some responses and "estat" in others.
+    status: b.status ?? b.estat ?? null,
+    date: b.dataServei || null,
+    serviceName: b.tipusServeiI18n || null,
+    originAddress: b.origenAddress || null,
+    destinationAddress: b.destiAddress || null,
+    hasDestination: hasPlannedRoute(b),
+    plannedRoute: hasPlannedRoute(b) ? b.recorregutEstimat || null : null,
+    tracking: b.tracking || null,
+    estimatedPrice: b.importEstimatMin != null ? { min: b.importEstimatMin, max: b.importEstimatMax } : null,
+    finalPrice: positive(b.import),
+    estimatedDistance: b.distanciaEstimada || null,
+    estimatedDuration: b.duradaEstimada || null,
+    realDistance: positive(b.realDistance),
+    realDuration: b.realDuration || null,
+    vehicle: [b.marca, b.matricula].filter(Boolean).join(' · '),
+    paymentMethod: b.metodePagament ?? null,
+    assignedAt: b.dataAssignacio || null,
+    finishedAt: b.dataFinalitzacio || null,
+    cancelledAt: b.dataCancelacio || null,
+  };
+}
+
+/** GET /booking-rent/user/{id}. @param {any} raw @returns {Booking[]} */
+export function normalizeHistory(raw) {
+  return (raw?.booking || []).map(normalizeBooking);
+}
+
+/** @param {I18nText | null} text @param {string} locale @returns {string} */
+export function pickText(text, locale) {
+  return (text && (text[locale] || text.es || text.en)) || '';
+}

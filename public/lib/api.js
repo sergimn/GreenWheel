@@ -1,0 +1,154 @@
+// Client for the Taxi Ecològic REST API: OAuth (mirrors OauthService in the official app's bundle)
+// and authenticated JSON requests. No DOM access, and fetch is passed in, so it can be unit tested.
+import { t } from './i18n.js';
+
+/**
+ * @typedef {object} Session
+ * @property {string} access_token
+ * @property {string} [refresh_token]
+ * @property {string} token_type
+ * @property {number | string} userId
+ * @property {any} [user]  the profile from GET /users/{id}, when it could be loaded
+ */
+
+/** An error from the API, with the HTTP status and the parsed body when there was one. */
+export class ApiError extends Error {
+  /** @param {number} status @param {unknown} data */
+  constructor(status, data) {
+    super(`HTTP ${status}`);
+    this.status = status;
+    this.data = data;
+  }
+}
+
+/** The session fields from a token response. @param {any} tokens @returns {Session} */
+export function pickTokens(tokens) {
+  return {
+    access_token: tokens.access_token,
+    refresh_token: tokens.refresh_token,
+    token_type: tokens.token_type || 'Bearer',
+    userId: tokens.userId,
+  };
+}
+
+/** 32 random hex characters, like the official app's uid. */
+export function randomUid() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * @param {object} options
+ * @param {string} options.baseUrl
+ * @param {string} options.clientId
+ * @param {string} options.clientSecret
+ * @param {() => Session | null} options.getSession
+ * @param {(session: Session) => void} options.setSession  called with the new tokens after a refresh
+ * @param {typeof fetch} [options.fetch]
+ * @param {() => number} [options.now]
+ * @param {() => string} [options.uid]
+ */
+export function createApi({
+  baseUrl,
+  clientId,
+  clientSecret,
+  getSession,
+  setSession,
+  fetch: fetchImpl = (...args) => globalThis.fetch(...args),
+  now = Date.now,
+  uid = randomUid,
+}) {
+  const base = baseUrl.replace(/\/$/, '');
+
+  function requireSecret() {
+    if (!clientSecret) throw new Error(t('login.missingSecret'));
+  }
+
+  /**
+   * Step 1 of phone login: asks the backend to send an SMS code.
+   * securityHash = base64(secret + timestamp + uid), as in the official app.
+   * @param {{ prefix: string, phone: string, locale: string }} p
+   */
+  async function sendSmsCode({ prefix, phone, locale }) {
+    requireSecret();
+    const timestamp = now().toString();
+    const id = uid();
+    const securityHash = btoa(clientSecret + timestamp + id);
+    const res = await fetchImpl(`${base}/oauth/deviceNumber?clientId=${clientId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hash: '', prefix, deviceNumber: phone, locale, securityHash, timestamp, uid: id }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  }
+
+  /**
+   * Password grant (email + password, or prefix@phone + SMS code) and refresh_token grant.
+   * @param {Record<string, string>} fields
+   */
+  async function requestToken(fields) {
+    requireSecret();
+    const form = new URLSearchParams({ client_id: clientId, ...fields });
+    const res = await fetchImpl(`${base}/oauth/token?client_id=${clientId}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${btoa(`${clientId}:${clientSecret}`)}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: form.toString(),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error_description || data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  /** @type {Promise<void> | null} */
+  let refreshing = null;
+
+  // Requests that get a 401 at the same time share one refresh, so the refresh token is used once.
+  function refreshTokens() {
+    refreshing ??= (async () => {
+      const session = getSession();
+      if (!session?.refresh_token) throw new Error('no refresh token');
+      const tokens = await requestToken({ grant_type: 'refresh_token', refresh_token: session.refresh_token });
+      setSession({ ...session, ...pickTokens(tokens) });
+    })().finally(() => {
+      refreshing = null;
+    });
+    return refreshing;
+  }
+
+  /**
+   * An authenticated JSON request. On a 401 the tokens are refreshed once and the request retried.
+   * @param {string} path
+   * @param {{ method?: string, body?: unknown, query?: Record<string, unknown> }} [options]
+   * @returns {Promise<any>} the parsed JSON body, the text when it isn't JSON, or null when empty
+   */
+  async function request(path, { method = 'GET', body, query } = {}, retry = true) {
+    const url = new URL(base + path);
+    if (query) for (const [k, v] of Object.entries(query)) url.searchParams.set(k, String(v));
+    /** @type {Record<string, string>} */
+    const headers = {};
+    const session = getSession();
+    if (session) headers.Authorization = `${session.token_type} ${session.access_token}`;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const res = await fetchImpl(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+
+    if (res.status === 401 && retry && session?.refresh_token) {
+      await refreshTokens();
+      return request(path, { method, body, query }, false);
+    }
+    const text = await res.text();
+    let data;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = text;
+    }
+    if (!res.ok) throw new ApiError(res.status, data);
+    return data;
+  }
+
+  return { sendSmsCode, requestToken, refreshTokens, request };
+}

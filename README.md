@@ -12,7 +12,9 @@ npm run serve                                # http://localhost:8080
 ## Scripts
 
 - `npm run lint`: ESLint
+- `npm run typecheck`: TypeScript checks the JavaScript in `public/` against its JSDoc types. Nothing is compiled.
 - `npm run format` / `npm run format:check`: Prettier
-- `npm test`: unit tests (Node test runner, pure helpers in `public/lib/format.js`)
+- `npm test`: unit tests (Node test runner, everything in `public/lib/`)
+- `npm run test:e2e`: smoke tests of the real page in Chromium (Playwright). Run `npx playwright install chromium` once first. They answer every outside request themselves, so they never call the real taxi API.
 
-A pre-commit hook runs ESLint and Prettier on staged files. CI runs lint, format check and tests on every push and pull request. Renovate keeps dependencies and GitHub Actions up to date.
+A pre-commit hook runs ESLint and Prettier on staged files. CI runs lint, type check, format check, unit tests and the smoke tests on every push and pull request. Renovate keeps dependencies and GitHub Actions up to date.

@@ -1,0 +1,18 @@
+{
+  // Type checks the browser code from its JSDoc comments (npm run typecheck). Nothing is compiled:
+  // the files in public/ are served as they are.
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "target": "es2022",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "types": [],
+    "skipLibCheck": true
+  },
+  "include": ["public/**/*.js", "types/*.d.ts"],
+  "exclude": ["public/config.js", "public/version.js"]
+}
