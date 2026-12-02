@@ -359,12 +359,11 @@ test('live booking: the map follows the taxi until the user moves it, and dims a
   await page.goto('/');
   const line = page.locator('#approach-status');
   await expect(line).toHaveText('A uns 100 m · Posició de fa 10 s o més');
-  const taxiInView = () =>
-    page.evaluate(() => {
-      const car = document.querySelector('.car-icon')?.getBoundingClientRect();
-      const map = document.querySelector('#map')?.getBoundingClientRect();
-      return Boolean(car && map && car.left >= map.left && car.right <= map.right && car.top >= map.top);
-    });
+  const taxiInView = async () => {
+    const car = await page.locator('.car-icon').boundingBox();
+    const map = await page.locator('#map').boundingBox();
+    return Boolean(car && map && car.x >= map.x && car.x + car.width <= map.x + map.width && car.y >= map.y);
+  };
   expect(await taxiInView()).toBe(true);
 
   // The user drags the map away; a new point doesn't pull it back.
