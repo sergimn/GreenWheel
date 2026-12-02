@@ -109,6 +109,22 @@ export const API = {
     matricula: '1234ABC',
     tracking: null,
   },
+  // A taxi on its way to a pickup at Estació de Sants. Made-up data: no real booking, person or car.
+  active: {
+    id: 902,
+    estat: 2,
+    dataCreacio: '2026-12-01T09:00:00Z',
+    dataServei: '2026-12-01T09:00:00Z',
+    dataAssignacio: '2026-12-01T09:02:41Z',
+    origenAddress: 'Estació de Sants',
+    origenX: '2.1404',
+    origenY: '41.379',
+    destiAddress: 'Plaça de les Glòries',
+    marca: 'Marca Model',
+    matricula: '1234BCD',
+    // The first point twice, as the API sends it, then a point about 110 m from the pickup.
+    tracking: 'LINESTRING(2.1420 41.3810, 2.1420 41.3810, 2.1404 41.3800)',
+  },
 };
 
 /** The short entry GET /booking/user/{id}/active gives for a booking. */
@@ -178,7 +194,7 @@ export const test = base.extend({
         if (method === 'GET' && path === `/booking/user/${SESSION.userId}/active`) {
           return route.fulfill({ json: activeBookings });
         }
-        for (const b of [API.phoneBooking, API.assignedBooking]) {
+        for (const b of [API.active, API.phoneBooking, API.assignedBooking]) {
           if (method === 'GET' && path === `/booking/${b.id}`) return route.fulfill({ json: b });
         }
         if (method === 'GET' && path === `/users/${SESSION.userId}`) return route.fulfill({ json: { id: 42 } });
@@ -198,13 +214,20 @@ export async function signIn(page) {
   }, SESSION);
 }
 
+/** Starts the page with a booking in progress, as if it had been made here earlier. */
+export async function resumeBooking(page, id) {
+  await page.addInitScript(
+    ([bookingId, userId]) => {
+      localStorage.setItem('gw-active-booking', JSON.stringify({ id: String(bookingId), userId }));
+    },
+    [id, SESSION.userId],
+  );
+}
+
 /** Starts the page signed in and tracking a booking stored by an earlier visit. */
 export async function signInTracking(page, id) {
   await signIn(page);
-  await page.addInitScript(
-    ({ id, userId }) => localStorage.setItem('gw-active-booking', JSON.stringify({ id: String(id), userId })),
-    { id, userId: SESSION.userId },
-  );
+  await resumeBooking(page, id);
 }
 
 export { expect };

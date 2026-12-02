@@ -141,3 +141,33 @@ export function parseActiveBooking(raw) {
   }
   return { id: String(raw), userId: null };
 }
+
+// Euros with two decimals in the locale's style: 12.95 → "12,95 €" in Catalan. Empty for no value.
+/** @param {number | string | null | undefined} raw @param {string} [locale] */
+export function formatEuros(raw, locale = 'ca') {
+  if (raw == null || raw === '' || !Number.isFinite(+raw)) return '';
+  return `${(+raw).toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+}
+
+// A price range: "11,70 – 14,60 €". Empty unless both ends are numbers.
+/**
+ * @param {number | string | null | undefined} min
+ * @param {number | string | null | undefined} max
+ * @param {string} [locale]
+ */
+export function formatEuroRange(min, max, locale = 'ca') {
+  const from = formatEuros(min, locale);
+  const to = formatEuros(max, locale);
+  return from && to ? `${from.replace(' €', '')} – ${to}` : '';
+}
+
+// The API's "hh:mm:ss" durations, rounded to whole minutes: "00:18:49" → "19 min", "01:05:00" → "1 h 5 min".
+// Empty when the text isn't one. Two-part values are left out: idleMinuts "03:19" is mm:ss.
+/** @param {string | null | undefined} hms */
+export function formatDuration(hms) {
+  const m = String(hms ?? '').match(/^(\d+):(\d{1,2}):(\d{1,2})$/);
+  if (!m) return '';
+  const minutes = Math.round(+m[1] * 60 + +m[2] + +m[3] / 60);
+  const h = Math.floor(minutes / 60);
+  return h ? `${h} h ${minutes % 60} min` : `${minutes} min`;
+}

@@ -63,7 +63,6 @@ export const TAXI_PROFILE_ID = 0;
  * @property {number | string} id
  * @property {number | null} status  see STATUS
  * @property {string | null} date  when the taxi is wanted (now, for an immediate trip)
- * @property {string | null} createdAt  when the booking was made
  * @property {I18nText | null} serviceName
  * @property {string | null} originAddress
  * @property {[number, number] | null} pickup  [lat, lng] of the pickup, or null when the API sends none
@@ -80,6 +79,9 @@ export const TAXI_PROFILE_ID = 0;
  * @property {number | string | null} realDistance
  * @property {string | null} realDuration
  * @property {string} vehicle  "brand · plate", or empty
+ * @property {string | null} vehicleMake  make and model as one text, e.g. "Toyota Corolla Sedan"
+ * @property {string | null} plate  as the API sends it, e.g. "6754MSX"
+ * @property {string | null} createdAt
  * @property {number | null} paymentMethod  see PAYMENT
  * @property {string | null} assignedAt
  * @property {string | null} finishedAt
@@ -144,7 +146,6 @@ export function normalizeBooking(raw) {
     // The status comes as "status" in some responses and "estat" in others.
     status: statusCode(b.status ?? b.estat),
     date: b.dataServei || null,
-    createdAt: b.dataCreacio || null,
     serviceName: b.tipusServeiI18n || null,
     originAddress: b.origenAddress || null,
     pickup: latLng(b.origenX, b.origenY),
@@ -161,6 +162,9 @@ export function normalizeBooking(raw) {
     realDistance: positive(b.realDistance),
     realDuration: b.realDuration || null,
     vehicle: [b.marca, b.matricula].filter(Boolean).join(' · '),
+    vehicleMake: b.marca || null,
+    plate: b.matricula || null,
+    createdAt: b.dataCreacio || null,
     paymentMethod: b.metodePagament ?? null,
     assignedAt: b.dataAssignacio || null,
     finishedAt: b.dataFinalitzacio || null,
