@@ -584,6 +584,32 @@ test.describe('a taxi booked by phone', () => {
     await expect(page.locator('#cancel-btn')).toBeVisible();
   });
 
+  test('is offered when the trip on screen ends, and following it closes that trip summary', async ({ page }) => {
+    const id = 790;
+    let live = { id, estat: 4, tracking: 'LINESTRING(2.1404 41.3790, 2.1600 41.3900)' };
+    await page.clock.install();
+    await signInTracking(page, id);
+    await page.route(`**/api/booking/${id}`, (route) => route.fulfill({ json: live }));
+    await page.goto('/');
+    await expect(page.locator('.car-icon')).toHaveCount(1);
+    // While a trip is followed, the other active booking is not offered.
+    await expect(page.locator('#active-bookings')).toBeHidden();
+
+    live = { ...live, estat: 5, import: 12.95, tracking: 'LINESTRING(2.1404 41.3790, 2.1600 41.3900, 2.1870 41.4036)' };
+    await page.clock.runFor(8000);
+    const summary = page.getByRole('region', { name: 'Viatge acabat' });
+    await expect(summary).toBeVisible();
+    const offer = page.locator('#active-bookings .active-booking');
+    await offer.getByRole('button', { name: 'Segueix-lo' }).click();
+
+    await expect(summary).toBeHidden();
+    await expect(page.locator('#current-trip')).toContainText(`Reserva ${API.phoneBooking.id}`);
+    // No taxi yet for the new booking: the old one's car and trail are gone.
+    await expect(page.locator('.car-icon')).toHaveCount(0);
+    await expect(page.locator('#map .leaflet-overlay-pane path')).toHaveCount(0);
+    await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+  });
+
   test('stops a second booking', async ({ page }) => {
     await signIn(page);
     await page.goto('/');

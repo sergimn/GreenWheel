@@ -677,6 +677,7 @@ function resumeActiveBooking() {
   setTripLocked(true);
   $('#cancel-btn').classList.remove('hidden');
   showActiveBookings([]);
+  closeTripSummary(); // the last trip's summary, car and trail are not this booking's
   startPolling();
 }
 

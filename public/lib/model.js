@@ -80,7 +80,7 @@ export const TAXI_PROFILE_ID = 0;
  * @property {string | null} realDuration
  * @property {string} vehicle  "brand · plate", or empty
  * @property {string | null} vehicleMake  make and model as one text, e.g. "Toyota Corolla Sedan"
- * @property {string | null} plate  as the API sends it, e.g. "6754MSX"
+ * @property {string | null} plate  as the API sends it, e.g. "1234BCD"
  * @property {string | null} createdAt
  * @property {number | null} paymentMethod  see PAYMENT
  * @property {string | null} assignedAt
