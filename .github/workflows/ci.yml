@@ -76,13 +76,13 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       # One cache for the browser and the .deb files of its system libraries, per Playwright version and
-      # runner image. Downloading the .debs was the slowest part of the install (16 s to 6 min from the
-      # apt mirror). apt still installs them on every run, and downloads any the image has since updated.
+      # runner image version (a new image comes about weekly). The image lacks the libraries, and apt was
+      # the slowest part of the job: its index update, and a download that took 2 s to 6 min.
       - name: Read the Playwright version and the runner image
         id: playwright
         run: |
           echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
-          echo "image=$ImageOS" >> "$GITHUB_OUTPUT"
+          echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: playwright-cache
         with:
@@ -90,17 +90,22 @@ jobs:
             ~/.cache/ms-playwright
             ~/.cache/playwright-debs
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.image }}-${{ steps.playwright.outputs.version }}
-      - name: Put the cached .deb files where apt looks for them
+      # The cached .debs are what apt chose on this same image, so they install without an index update
+      # or a download. If apt can't install them that way (say the image's packages moved on), the next
+      # step installs them as before.
+      - name: Install Chromium's system libraries from the cache
+        id: cached-debs
         if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: sudo cp ~/.cache/playwright-debs/*.deb /var/cache/apt/archives/
-      # Headless tests only need the headless shell, not the full Chrome for Testing.
-      - run: npx playwright install --with-deps --only-shell chromium
-      - name: Keep the downloaded .deb files for the cache
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: sudo NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-download ~/.cache/playwright-debs/*.deb
+      - name: Install Chromium's system libraries with apt
+        if: steps.cached-debs.outcome != 'success'
         run: |
+          npx playwright install-deps chromium
           mkdir -p ~/.cache/playwright-debs
           find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp {} ~/.cache/playwright-debs/ \;
-          ls ~/.cache/playwright-debs | wc -l
+      # Headless tests only need the headless shell, not the full Chrome for Testing.
+      - run: npx playwright install --only-shell chromium
       # The tests answer every outside request themselves: no real taxi API calls, no network needed.
       - run: npm run test:e2e
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
