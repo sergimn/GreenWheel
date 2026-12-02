@@ -17,6 +17,7 @@ import {
   mergeSearchHits,
   nominatimSearchUrl,
   parseActiveBooking,
+  parseLineString,
   quoteMatches,
   resolveLocale,
   shortAddress,
@@ -33,8 +34,29 @@ import {
 import { isFinalStatus, normalizeBooking, normalizeEstimate, normalizeHistory, pickText } from './lib/model.js';
 import { createPoller } from './lib/poller.js';
 import { KEYS, readItem, readJson, removeItem, writeItem, writeJson } from './lib/storage.js';
-import { phaseStep, stepStates, tripStatus } from './lib/trip.js';
-import { addOsmTiles, BARCELONA, clearTracking, drawRoute, drawTracking, drawTripMap, noTracking } from './map.js';
+import { PHASE, phaseStep, stepStates, tripStatus } from './lib/trip.js';
+import {
+  approachText,
+  assignmentText,
+  cleanTrail,
+  formatPlate,
+  isPositionStale,
+  notePosition,
+  positionAgeText,
+} from './lib/approach.js';
+import {
+  addCenterControl,
+  addOsmTiles,
+  BARCELONA,
+  centerOnTaxi,
+  clearTracking,
+  drawRoute,
+  drawTracking,
+  drawTripMap,
+  noTracking,
+  setTaxiStale,
+  watchUserMoves,
+} from './map.js';
 import { setSignedIn, showView } from './views.js';
 
 /** @typedef {import('./lib/api.js').Session} Session */
@@ -83,6 +105,15 @@ const state = {
   /** @type {any} */
   routeLine: null,
   tracking: noTracking(),
+  /** @type {import('./lib/approach.js').PositionSeen | null} when this page saw the taxi's position change */
+  positionSeen: null,
+  /** @type {[number, number] | null} the active booking's pickup, for the approach view */
+  pickup: null,
+  /** @type {HTMLButtonElement | null} the map's "Centra el taxi" button */
+  centerBtn: null,
+  approachDistance: '', // "A uns 100 m" while approaching, else empty
+  /** @type {ReturnType<typeof setInterval> | null} ages the taxi's position between polls */
+  ageTimer: null,
   /** @type {any} the Leaflet map in the history detail */
   tripMap: null,
   /** @type {{ origin: Point, destination: Point } | null} the points the shown prices were asked for */
@@ -229,6 +260,14 @@ function backToBooking() {
 function initMap() {
   if (state.map) return;
   state.map = addOsmTiles(L.map('map').setView(BARCELONA, 13));
+  // Only moves made while a taxi is shown count: earlier ones were about the addresses.
+  watchUserMoves(state.map, () => {
+    if (state.tracking.car) state.tracking.follow = false;
+  });
+  state.centerBtn = addCenterControl(state.map, () => {
+    state.tracking.follow = true;
+    centerOnTaxi(state.map, state.tracking, approaching() ? state.pickup : null);
+  });
   state.map.on('click', async (/** @type {any} */ e) => {
     if (!state.pickMode) return;
     const kind = state.pickMode;
@@ -498,6 +537,9 @@ function leaveTrip({ keepStatus = false } = {}) {
   state.bookingId = null;
   state.phase = null;
   state.tracking = clearTracking(state.tracking);
+  state.positionSeen = null;
+  state.pickup = null;
+  showVehicle(null);
   $('#cancel-btn').classList.add('hidden');
   if (!keepStatus) {
     setBookingStatus('', { silent: true });
@@ -702,7 +744,7 @@ function applyBooking(b) {
   state.phase = phase;
   setBookingStatus(text, { urgent });
   renderSteps(phaseStep(phase));
-  state.tracking = drawTracking(state.map, state.tracking, b.tracking);
+  showVehicle(b, phase);
   if (isFinalStatus(b.status)) endTrip();
 }
 
@@ -748,6 +790,68 @@ function startPolling() {
   });
   state.poller = poller;
   poller.start();
+}
+
+// Phases in which the taxi is driving to the pickup: the map follows it and the distance is shown.
+/** @type {readonly import('./lib/trip.js').Phase[]} */
+const APPROACH_PHASES = [PHASE.LOCATING, PHASE.APPROACHING, PHASE.ARRIVING];
+const approaching = () => APPROACH_PHASES.includes(/** @type {any} */ (state.phase));
+
+// The car card (plate, make, when it was assigned), the taxi on the map, its distance to the pickup
+// and how old its position is. null hides them all.
+/** @param {import('./lib/model.js').Booking | null} b @param {import('./lib/trip.js').Phase | null} [phase] */
+function showVehicle(b, phase = null) {
+  const card = $('#vehicle-card');
+  const line = $('#approach-status');
+  const step = phase ? phaseStep(phase) : -1;
+  // From assignment until the trip ends. Afterwards the headline keeps the car.
+  const assigned = Boolean(b?.plate) && step >= 1 && step <= 3;
+  card.classList.toggle('hidden', !assigned);
+  card.classList.toggle('at-door', phase === PHASE.AT_DOOR);
+  if (!b) {
+    line.classList.add('hidden');
+    state.centerBtn?.classList.add('hidden');
+    if (state.ageTimer) clearInterval(state.ageTimer);
+    state.ageTimer = null;
+    return;
+  }
+  const locale = getLocale();
+  if (assigned) {
+    $('#vehicle-plate').textContent = formatPlate(b.plate);
+    $('#vehicle-make').textContent = b.vehicleMake || '';
+    $('#vehicle-assigned').textContent = assignmentText(b.createdAt, b.assignedAt, { locale });
+  }
+  state.pickup = b.pickup;
+  const now = Date.now();
+  const trail = cleanTrail(parseLineString(b.tracking));
+  state.positionSeen = notePosition(state.positionSeen, trail, now);
+  state.tracking = drawTracking(state.map, state.tracking, b.tracking, { pickup: b.pickup, fit: approaching() });
+  setTaxiStale(state.tracking, isPositionStale(state.positionSeen, now));
+  state.centerBtn?.classList.toggle('hidden', !state.tracking.car);
+  // Until the taxi has a position the headline says it's being located; the distance only matters
+  // until it's at the door, and once it's arriving the headline says so.
+  state.approachDistance = phase === PHASE.APPROACHING ? approachText(trail, b.pickup, locale) : '';
+  writeApproachLine(now);
+  // Polls back off when they fail, and the position keeps getting older meanwhile.
+  if (!state.ageTimer) state.ageTimer = setInterval(refreshPositionAge, 5000);
+}
+
+// The line under the car card: distance to the pickup and the age of the position, while approaching.
+/** @param {number} now */
+function writeApproachLine(now) {
+  const line = $('#approach-status');
+  const shown = state.phase === PHASE.APPROACHING || state.phase === PHASE.ARRIVING;
+  line.textContent = shown
+    ? [state.approachDistance, positionAgeText(state.positionSeen, now)].filter(Boolean).join(' · ')
+    : '';
+  line.classList.toggle('hidden', !line.textContent);
+}
+
+// Between polls, and while they fail, the taxi on screen is the last one seen: age it and dim it.
+function refreshPositionAge() {
+  const now = Date.now();
+  setTaxiStale(state.tracking, isPositionStale(state.positionSeen, now));
+  writeApproachLine(now);
 }
 
 function stopPolling() {

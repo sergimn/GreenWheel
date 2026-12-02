@@ -106,6 +106,9 @@ test('normalizeBooking: renames the API fields', () => {
     realDistance: null,
     realDuration: null,
     vehicle: 'Toyota · 1234ABC',
+    vehicleMake: 'Toyota',
+    plate: '1234ABC',
+    createdAt: null,
     paymentMethod: 0,
     assignedAt: '2026-11-30T10:02:00Z',
     finishedAt: null,
@@ -143,6 +146,10 @@ test('normalizeBooking: no planned route when the passenger gave no destination'
   assert.equal(b.plannedRoute, null);
 });
 
+test('normalizeBooking: the creation time', () => {
+  assert.equal(normalizeBooking({ dataCreacio: '2026-11-30T09:58:00Z' }).createdAt, '2026-11-30T09:58:00Z');
+  assert.equal(normalizeBooking({}).createdAt, null);
+});
 test('normalizeBooking: a zero final price is no final price', () => {
   assert.equal(normalizeBooking({ import: 0 }).finalPrice, null);
   assert.equal(normalizeBooking({ import: '0.00' }).finalPrice, null);
