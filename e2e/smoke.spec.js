@@ -386,6 +386,9 @@ test('booking: the search timer runs, and a search with no taxi offers to book a
   await expect(page.locator('.service.selected')).toContainText('Taxi Eco');
   const retry = page.getByRole('button', { name: 'Torna-ho a provar' });
   await expect(retry).toBeEnabled();
+  // A language change keeps the label (the other languages fall back to Catalan).
+  await page.locator('#lang-select').selectOption('en');
+  await expect(retry).toBeVisible();
   Object.assign(booking, { estat: 1, dataCancelacio: null });
   await retry.click();
   await expect(noTaxi).toBeHidden();
@@ -409,4 +412,34 @@ test('live booking: a cancel sent before a reload is not shown as no taxi', asyn
   await page.goto('/');
   await expect(page.locator('#booking-status')).toHaveText('Reserva cancel·lada.');
   await expect(page.locator('#no-taxi')).toBeHidden();
+});
+
+test('live booking: after a refused cancel, a real no-taxi is shown as no taxi', async ({ page }) => {
+  let estat = 1;
+  await trackBooking(page, 791, () => ({ id: 791, estat, dataAssignacio: null, import: 0 }));
+  await page.route('**/api/booking/791/cancel**', (route) => route.fulfill({ status: 409, json: {} }));
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.locator('#cancel-btn').click();
+  await expect(page.locator('#booking-error')).toContainText("No s'ha pogut cancel·lar");
+  expect(JSON.parse(await page.evaluate(() => localStorage.getItem('gw-active-booking'))).cancelRequested).toBe(false);
+
+  estat = 6; // the server then gives up: no taxi was free
+  await page.clock.runFor(8000);
+  await expect(page.locator('#booking-status')).toHaveText("No s'ha assignat cap taxi");
+  await expect(page.locator('#no-taxi')).toBeVisible();
+});
+
+test('live booking: after a card payment, the search time starts when the search does', async ({ page }) => {
+  const made = new Date('2026-12-02T16:00:00Z');
+  let estat = 0.5; // waiting for the passenger to confirm the payment
+  await trackBooking(page, 792, () => ({ id: 792, estat, dataCreacio: made.toISOString() }));
+  await page.clock.setSystemTime(new Date(+made + 300_000)); // paid 5 minutes later
+  await expect(page.locator('#trip-wait')).toBeHidden();
+  estat = 1;
+  await page.clock.runFor(8000);
+  await expect(page.locator('#wait-time')).toHaveText(/Temps de cerca: 0:0\d/);
+  await page.clock.runFor(8000);
+  await expect(page.locator('#wait-time')).toHaveText(/Temps de cerca: 0:1\d/);
+  await expect(page.locator('#wait-hint')).toHaveText(/Normalment triga/);
 });

@@ -94,8 +94,10 @@ const state = {
   pickSeq: { origin: 0, destination: 0 }, // and for map clicks and geolocation waiting on an address
   bookingInFlight: false, // POST /booking sent, no answer yet
   cancelRequested: false, // our cancel PUT was sent for the tracked booking
-  /** @type {{ createdAt: string | null, seenSince: number, timer: ReturnType<typeof setInterval> | null }} */
-  wait: { createdAt: null, seenSince: 0, timer: null }, // the search timer
+  // The search timer. pageOnly: count from seenSince even once createdAt is known (after a card
+  // payment, createdAt is from before it).
+  /** @type {{ createdAt: string | null, seenSince: number, pageOnly: boolean, timer: ReturnType<typeof setInterval> | null }} */
+  wait: { createdAt: null, seenSince: 0, pageOnly: false, timer: null },
   /** @type {string | number | null} the service of a booking that found no taxi, chosen again for Torna-ho a provar */
   retryServiceId: null,
   /** @type {Partial<Record<PointKind, ReturnType<typeof setTimeout>>>} */
@@ -322,7 +324,7 @@ function resetQuote() {
   $('#services').innerHTML = '';
   $('#book-btn').classList.add('hidden');
   $('#book-btn').disabled = true;
-  $('#book-btn').textContent = t('trip.book');
+  setBookLabel('trip.book');
   setError('booking-error', '');
 }
 
@@ -597,10 +599,15 @@ function resumeActiveBooking() {
 
 // Shows "Temps de cerca: 2:05" under the headline until a taxi is assigned. createdAt: the booking's creation time
 // once a poll has read it; until then the timer counts from now.
-/** @param {string | null} createdAt */
-function startSearchTimer(createdAt) {
+/** @param {string | null} createdAt @param {{ pageOnly?: boolean }} [options] */
+function startSearchTimer(createdAt, { pageOnly = false } = {}) {
   stopSearchTimer();
-  state.wait = { createdAt, seenSince: Date.now(), timer: setInterval(renderSearchTimer, 1000) };
+  state.wait = {
+    createdAt: pageOnly ? null : createdAt,
+    seenSince: Date.now(),
+    pageOnly,
+    timer: setInterval(renderSearchTimer, 1000),
+  };
   $('#trip-wait').classList.remove('hidden');
   renderSearchTimer();
 }
@@ -608,9 +615,12 @@ function startSearchTimer(createdAt) {
 function renderSearchTimer() {
   const seconds = searchSeconds(state.wait.createdAt, state.wait.seenSince, Date.now());
   $('#wait-time').textContent = t('wait.time', { time: formatElapsed(seconds ?? 0) });
-  const hint = t(searchHintKey(seconds));
-  // Written only when it changes, so screen readers hear it once.
-  if ($('#wait-hint').textContent !== hint) $('#wait-hint').textContent = hint;
+  const key = searchHintKey(seconds);
+  const hint = t(key);
+  if ($('#wait-hint').textContent === hint) return;
+  $('#wait-hint').textContent = hint;
+  // The headline already says it is searching; only the change to "taking longer" is read out.
+  if (key === 'wait.hintLong') announce(hint, false);
 }
 
 function stopSearchTimer() {
@@ -621,11 +631,17 @@ function stopSearchTimer() {
 }
 
 // Follows the polled booking: the timer runs while it searches and stops once a taxi is assigned.
-/** @param {Booking} b @param {import('./lib/trip.js').Phase} phase */
-function updateSearch(b, phase) {
+/**
+ * @param {Booking} b
+ * @param {import('./lib/trip.js').Phase} phase
+ * @param {import('./lib/trip.js').Phase | null} previous the phase shown before this answer
+ */
+function updateSearch(b, phase, previous) {
   if (phase !== PHASE.SEARCHING) return stopSearchTimer();
-  if (!state.wait.timer) startSearchTimer(b.createdAt);
-  else if (b.createdAt && b.createdAt !== state.wait.createdAt) {
+  // createdAt is when the booking was made, before any card payment: after one, the search
+  // starts now.
+  if (!state.wait.timer) startSearchTimer(b.createdAt, { pageOnly: previous === PHASE.PAYMENT_PENDING });
+  else if (!state.wait.pageOnly && b.createdAt && b.createdAt !== state.wait.createdAt) {
     state.wait.createdAt = b.createdAt;
     renderSearchTimer();
   }
@@ -714,10 +730,19 @@ function chooseRetryService(id) {
   state.retryServiceId = null; // once: a later Veure preus is an ordinary estimate
   if (i < 0 || !el) {
     $('#no-taxi').append(' ', t('noTaxi.serviceGone'));
+    announce(t('noTaxi.serviceGone'), false);
     return;
   }
   selectService(state.services[i], el);
-  $('#book-btn').textContent = t('noTaxi.retry');
+  setBookLabel('noTaxi.retry');
+}
+
+// The Reserva button's text, kept as its data-i18n key so a language change keeps the label.
+/** @param {'trip.book' | 'noTaxi.retry'} key */
+function setBookLabel(key) {
+  const book = $('#book-btn');
+  book.dataset.i18n = key;
+  book.textContent = t(key);
 }
 
 /** @param {Service} s @param {HTMLElement} el */
@@ -727,7 +752,7 @@ function selectService(s, el) {
   document.querySelectorAll('.service').forEach((n) => n.classList.remove('selected'));
   el.classList.add('selected');
   const book = $('#book-btn');
-  book.textContent = t('trip.book'); // chooseRetryService relabels it for the service tried before
+  setBookLabel('trip.book'); // chooseRetryService relabels it for the service tried before
   book.classList.remove('hidden');
   book.disabled = false;
 }
@@ -793,7 +818,8 @@ async function createBooking() {
 // Shows one reading of the live booking: headline, steps and the taxi on the map.
 /** @param {import('./lib/model.js').Booking} b */
 function applyBooking(b) {
-  const { phase, text, urgent } = tripStatus(b, state.phase);
+  const previous = state.phase;
+  const { phase, text, urgent } = tripStatus(b, previous);
   state.phase = phase;
   // Our own cancel normally ends the trip itself; this catches one whose answer was lost, which
   // would otherwise look like no taxi was found.
@@ -801,7 +827,7 @@ function applyBooking(b) {
   setBookingStatus(ownCancel ? t('booking.cancelled') : text, { urgent });
   renderSteps(phaseStep(phase));
   state.tracking = drawTracking(state.map, state.tracking, b.tracking);
-  updateSearch(b, phase);
+  updateSearch(b, phase, previous);
   if (!isFinalStatus(b.status)) return;
   const retryServiceId = state.retryServiceId;
   endTrip();
@@ -899,8 +925,16 @@ async function cancelBooking() {
   } catch (err) {
     if (movedOn()) return;
     setError('booking-error', t('booking.cancelFailed', { error: errorText(err) }));
+    // The server answered with a refusal (4xx), so the booking is still live and a later status 6
+    // is a real no-taxi. With no answer at all, or a server error, the cancel may have gone
+    // through, so the flag stays.
+    const status = /** @type {any} */ (err).status;
+    if (typeof status === 'number' && status >= 400 && status < 500) {
+      state.cancelRequested = false;
+      const kept = parseActiveBooking(readItem(KEYS.activeBooking));
+      if (kept?.id === id) writeJson(KEYS.activeBooking, { ...kept, cancelRequested: false });
+    }
     // Still booked: follow it again from a fresh poll, so what changed meanwhile is shown.
-    // cancelRequested stays set: the cancel may have gone through with only its answer lost.
     state.cancelling = false;
     startPolling();
   } finally {
