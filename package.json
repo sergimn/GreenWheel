@@ -9,14 +9,14 @@
     "node": ">=26.13.0"
   },
   "scripts": {
-    "serve": "python3 -m http.server 8080 --directory public",
+    "serve": "node scripts/write-version.js && python3 -m http.server 8080 --directory public",
     "lint": "eslint .",
     "typecheck": "tsc -p jsconfig.json",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --test",
     "test:e2e": "playwright test",
-    "prepare": "husky"
+    "prepare": "husky && node scripts/write-version.js"
   },
   "lint-staged": {
     "*.js": [

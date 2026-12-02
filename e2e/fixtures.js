@@ -148,6 +148,8 @@ const PLACES = {
 export const test = base.extend({
   // What GET /booking/user/{id}/active answers. Set it with test.use({ activeBookings: [...] }).
   activeBookings: [[], { option: true }],
+  // What public/version.js sets, in place of the file generated from git. Set it with test.use({ version }).
+  version: ['dev', { option: true }],
   // Requests to the taxi API that the tests did not expect, so a test can assert there were none.
   // eslint-disable-next-line no-empty-pattern -- Playwright fixtures must destructure their first argument
   unexpected: async ({}, use) => {
@@ -160,10 +162,13 @@ export const test = base.extend({
     page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
     await use(errors);
   },
-  page: async ({ page, unexpected, activeBookings }, use) => {
+  page: async ({ page, unexpected, activeBookings, version }, use) => {
     await page.route('**/*', async (route) => {
       const url = new URL(route.request().url());
       if (url.host === 'greenwheel.test') {
+        if (url.pathname === '/version.js') {
+          return route.fulfill({ body: `window.GW_VERSION = '${version}';`, contentType: 'text/javascript' });
+        }
         const path = normalize(join(ROOT, 'public', url.pathname === '/' ? 'index.html' : url.pathname));
         if (!path.startsWith(join(ROOT, 'public'))) return route.abort();
         return serveFile(route, path);

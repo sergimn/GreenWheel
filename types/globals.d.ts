@@ -11,6 +11,6 @@ interface Window {
     clientSecret?: string;
     locale?: string;
   };
-  // public/version.js, overwritten with the commit by the Pages deploy
+  // public/version.js, written by scripts/write-version.js (not committed)
   GW_VERSION?: string;
 }

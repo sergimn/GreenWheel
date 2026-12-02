@@ -3,3 +3,5 @@ node_modules/
 .claude/
 test-results/
 playwright-report/
+# Written by scripts/write-version.js with the current commit.
+public/version.js

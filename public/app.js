@@ -71,6 +71,7 @@ import {
   watchUserMoves,
 } from './map.js';
 import { tripSummary } from './lib/summary.js';
+import { appVersion } from './lib/version.js';
 import { setSignedIn, showView } from './views.js';
 
 /** @typedef {import('./lib/api.js').Session} Session */
@@ -1571,9 +1572,19 @@ function setLocale(code) {
   document.documentElement.lang = code;
   $('#lang-select').value = code;
   translatePage(document);
-  $('#app-version').title = t('top.version', { version: window.GW_VERSION || 'dev' });
+  renderVersion();
   if (state.services.length) renderServices();
   renderAlertsButton(); // translatePage reset its title
+}
+
+// The commit this copy comes from, linked on GitHub. 'dev' when it is not known.
+function renderVersion() {
+  const link = /** @type {HTMLAnchorElement} */ ($('#app-version'));
+  const version = appVersion(window.GW_VERSION, location.href);
+  link.textContent = version?.short ?? 'dev';
+  link.title = t('top.version', { version: version?.sha ?? 'dev' });
+  if (version) link.href = version.url;
+  else link.removeAttribute('href');
 }
 
 // ---------- wiring ----------
@@ -1584,7 +1595,6 @@ function init() {
   const supported = [...langSelect.options].map((o) => o.value);
   // Saved choice, then config.js, then Catalan.
   setLocale(resolveLocale(supported, readItem(KEYS.locale), CFG.locale, 'ca'));
-  $('#app-version').textContent = (window.GW_VERSION || 'dev').slice(0, 7);
   langSelect.addEventListener('change', () => {
     writeItem(KEYS.locale, langSelect.value);
     setLocale(langSelect.value);

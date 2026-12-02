@@ -15,7 +15,23 @@ test('signed out: the login screen loads in Catalan', async ({ page }) => {
   await expect(page.locator('#token-btn')).toBeVisible();
   await expect(page.locator('#history-btn')).toBeHidden();
   await expect(page.locator('#app-version')).toHaveText('dev');
+  await expect(page.locator('#app-version')).not.toHaveAttribute('href');
   await expect(page.locator('html')).toHaveAttribute('lang', 'ca');
+});
+
+test.describe('a copy built from a commit', () => {
+  test.use({ version: '0123456789abcdef0123456789abcdef01234567' });
+
+  test('the top bar links the short commit to GitHub', async ({ page }) => {
+    await page.goto('/');
+    const version = page.locator('#app-version');
+    await expect(version).toHaveText('0123456');
+    await expect(version).toHaveAttribute(
+      'href',
+      'https://github.com/sergimn/GreenWheel/commit/0123456789abcdef0123456789abcdef01234567',
+    );
+    await expect(version).toHaveAttribute('title', 'Versió 0123456789abcdef0123456789abcdef01234567');
+  });
 });
 
 test('language picker: untranslated languages keep the Catalan texts', async ({ page }) => {
