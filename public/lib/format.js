@@ -77,3 +77,10 @@ export function escapeHtml(s) {
 export function exportableSession(s) {
   return { access_token: s.access_token, refresh_token: s.refresh_token, token_type: s.token_type, userId: s.userId };
 }
+
+// A price quote is only valid for the exact points it was asked for. Points are { x, y } strings.
+export function quoteMatches(quote, origin, destination) {
+  if (!quote || !origin || !destination) return false;
+  const same = (a, b) => a.x === b.x && a.y === b.y;
+  return same(quote.origin, origin) && same(quote.destination, destination);
+}

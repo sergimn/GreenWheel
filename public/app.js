@@ -12,6 +12,7 @@ import {
   mergeSearchHits,
   nominatimSearchUrl,
   parseLineString,
+  quoteMatches,
   resolveLocale,
   shortAddress,
 } from './lib/format.js';
@@ -52,7 +53,13 @@ const state = {
   map: null,
   markers: {},
   routeLine: null,
+  quote: null, // { origin, destination }: the points the shown prices were asked for
+  estimateSeq: 0, // bumped whenever the quote is reset, so a late estimate is dropped
+  searchSeq: { origin: 0, destination: 0 }, // same idea for address searches
+  searchTimers: {},
 };
+
+const DEFAULT_HINT = 'Tria origen i destinació: escriu una adreça, fes clic al mapa o fes servir la teva ubicació.';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -243,6 +250,8 @@ async function onPasswordLogin(e) {
 
 function logout() {
   stopPolling();
+  state.bookingId = null;
+  setTripLocked(false);
   state.session = null;
   clearSession();
   showLogin();
@@ -290,21 +299,73 @@ function initMap() {
   state.map.on('click', async (e) => {
     if (!state.pickMode) return;
     const kind = state.pickMode;
-    state.pickMode = null;
+    setPickMode(null);
     const { lat, lng } = e.latlng;
+    $('#map-hint').textContent = "Buscant l'adreça…";
     const address = await reverseGeocode(lat, lng);
+    if (state.bookingId) return;
     setPoint(kind, { lat, lng, address });
-    $('#map-hint').textContent = 'Punt seleccionat.';
+    $('#map-hint').textContent = 'Punt seleccionat. Pots arrossegar el marcador per ajustar-lo.';
   });
+}
+
+// kind: 'origin' | 'destination' | null. The next map click sets that point.
+function setPickMode(kind) {
+  state.pickMode = kind;
+  document
+    .querySelectorAll('[data-pick]')
+    .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pick === kind)));
+  $('#map').classList.toggle('picking', Boolean(kind));
+  $('#map-hint').textContent = kind
+    ? `Fes clic al mapa per triar ${kind === 'origin' ? "l'origen" : 'la destinació'}. Esc per cancel·lar.`
+    : DEFAULT_HINT;
 }
 
 function setPoint(kind, { lat, lng, address }) {
   // x = longitude, y = latitude (the official app sends them as strings)
   state[kind] = { x: String(lng), y: String(lat), address: address || `${lat.toFixed(5)}, ${lng.toFixed(5)}` };
   document.querySelector(`[name="${kind}"]`).value = state[kind].address;
+  clearResults(kind);
   if (state.markers[kind]) state.markers[kind].remove();
-  state.markers[kind] = L.marker([lat, lng], { title: kind === 'origin' ? 'Origen' : 'Destinació' }).addTo(state.map);
+  const marker = L.marker([lat, lng], {
+    title: kind === 'origin' ? 'Origen' : 'Destinació',
+    draggable: true,
+  }).addTo(state.map);
+  // While the marker is being moved, the shown prices no longer match it.
+  marker.on('dragstart', resetQuote);
+  marker.on('dragend', async () => {
+    const p = marker.getLatLng();
+    const moved = await reverseGeocode(p.lat, p.lng);
+    if (state.markers[kind] !== marker || state.bookingId) return;
+    setPoint(kind, { lat: p.lat, lng: p.lng, address: moved });
+  });
+  state.markers[kind] = marker;
+  resetQuote();
   refreshEstimateButton();
+  if (state.origin && state.destination) getEstimate();
+}
+
+function clearPoint(kind) {
+  state[kind] = null;
+  if (state.markers[kind]) state.markers[kind].remove();
+  delete state.markers[kind];
+  resetQuote();
+  refreshEstimateButton();
+}
+
+// Drops the prices, the chosen service and the route, so nothing can be booked for old points.
+function resetQuote() {
+  state.estimateSeq++;
+  state.quote = null;
+  state.services = [];
+  state.info = {};
+  state.selectedService = null;
+  if (state.routeLine) state.routeLine.remove();
+  state.routeLine = null;
+  $('#services').innerHTML = '';
+  $('#book-btn').classList.add('hidden');
+  $('#book-btn').disabled = true;
+  setError('booking-error', '');
 }
 
 async function reverseGeocode(lat, lng) {
@@ -328,16 +389,29 @@ async function searchAddress(q) {
 
 // ---------- address search ----------
 
-// Searches the text in one field, so each field has its own lookup.
+const resultsBox = (kind) => document.querySelector(`[data-results="${kind}"]`);
+
+function clearResults(kind) {
+  clearTimeout(state.searchTimers[kind]);
+  state.searchSeq[kind]++; // a search still in flight will not show its results
+  resultsBox(kind).innerHTML = '';
+}
+
+// Searches the text in one field and lists the hits under that field.
 async function searchField(kind) {
-  const results = $('#search-results');
-  results.innerHTML = '';
-  const q = $(`[name="${kind}"]`).value;
-  if (!q.trim()) return;
+  clearTimeout(state.searchTimers[kind]);
+  const results = resultsBox(kind);
+  const input = $(`[name="${kind}"]`);
+  const q = input.value.trim();
+  if (!q) return clearResults(kind);
+  const seq = ++state.searchSeq[kind];
+  results.textContent = 'Cercant…';
   try {
     const hits = await searchAddress(q);
+    if (seq !== state.searchSeq[kind]) return; // the text changed meanwhile
+    results.innerHTML = '';
     if (!hits.length) {
-      results.textContent = 'Cap resultat.';
+      results.textContent = 'Cap resultat. Prova amb una altra adreça o tria el punt al mapa.';
       return;
     }
     for (const h of hits) {
@@ -347,47 +421,159 @@ async function searchField(kind) {
       b.addEventListener('click', () => {
         setPoint(kind, { lat: +h.lat, lng: +h.lon, address: h.display_name });
         state.map.setView([+h.lat, +h.lon], 15);
-        results.innerHTML = '';
+        input.blur(); // closes the phone keyboard so the map is visible
       });
+      b.addEventListener('keydown', (e) => onResultKey(e, kind, b));
       results.appendChild(b);
     }
   } catch (err) {
-    results.textContent = `Error de cerca: ${err.message}`;
+    if (seq === state.searchSeq[kind]) results.textContent = `Error de cerca: ${err.message}`;
   }
 }
 
+// Arrow keys move through the hits, Escape goes back to the field.
+function onResultKey(e, kind, btn) {
+  const input = $(`[name="${kind}"]`);
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    btn.nextElementSibling?.focus();
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    (btn.previousElementSibling || input).focus();
+  } else if (e.key === 'Escape') {
+    clearResults(kind);
+    input.focus();
+  }
+}
+
+function onAddressInput(kind) {
+  const input = $(`[name="${kind}"]`);
+  // The text no longer names the chosen point, so forget the point and its prices.
+  if (state[kind] && input.value !== state[kind].address) clearPoint(kind);
+  clearTimeout(state.searchTimers[kind]);
+  if (input.value.trim().length < 3) {
+    clearResults(kind);
+    return;
+  }
+  // Nominatim allows about one request per second, so wait for a pause in typing.
+  state.searchTimers[kind] = setTimeout(() => searchField(kind), 1000);
+}
+
+function onAddressKey(e, kind) {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    searchField(kind);
+  } else if (e.key === 'ArrowDown') {
+    const first = resultsBox(kind).querySelector('button');
+    if (first) {
+      e.preventDefault();
+      first.focus();
+    }
+  } else if (e.key === 'Escape') {
+    clearResults(kind);
+  }
+}
+
+function useMyLocation() {
+  const box = resultsBox('origin');
+  if (!navigator.geolocation) {
+    box.textContent = 'Aquest navegador no pot donar la ubicació. Escriu l’adreça o tria-la al mapa.';
+    return;
+  }
+  const btn = $('#locate-btn');
+  btn.disabled = true;
+  box.textContent = 'Buscant la teva ubicació…';
+  navigator.geolocation.getCurrentPosition(
+    async (pos) => {
+      const { latitude: lat, longitude: lng } = pos.coords;
+      const address = await reverseGeocode(lat, lng);
+      btn.disabled = Boolean(state.bookingId);
+      if (state.bookingId) return;
+      setPoint('origin', { lat, lng, address });
+      state.map.setView([lat, lng], 16);
+    },
+    (err) => {
+      btn.disabled = Boolean(state.bookingId);
+      box.textContent =
+        err.code === err.PERMISSION_DENIED
+          ? "Has denegat l'accés a la ubicació. Pots activar-lo a la configuració del navegador."
+          : "No s'ha pogut obtenir la ubicació. Torna-ho a provar o escriu l'adreça.";
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+  );
+}
+
 function refreshEstimateButton() {
-  $('#estimate-btn').disabled = !(state.origin && state.destination);
+  $('#estimate-btn').disabled = !(state.origin && state.destination) || Boolean(state.bookingId);
+}
+
+// While a booking is active, the trip can't be changed and a second one can't be started.
+function setTripLocked(locked) {
+  if (locked) setPickMode(null);
+  for (const kind of ['origin', 'destination']) {
+    if (locked) clearResults(kind);
+    const dragging = state.markers[kind]?.dragging;
+    if (dragging) {
+      if (locked) dragging.disable();
+      else dragging.enable();
+    }
+  }
+  $('#address-form')
+    .querySelectorAll('input, button')
+    .forEach((el) => (el.disabled = locked));
+  $('#services').classList.toggle('locked', locked);
+  $('#book-btn').classList.add('hidden');
+  if (!locked) resetQuote();
+  refreshEstimateButton();
+  $('#map-hint').textContent = locked
+    ? 'Tens una reserva en curs. Cancel·la-la o espera que acabi per demanar-ne una altra.'
+    : DEFAULT_HINT;
+}
+
+// Stops tracking and frees the form for a new trip. The last status line stays.
+function endTrip() {
+  stopPolling();
+  clearActiveBooking();
+  state.bookingId = null;
+  $('#cancel-btn').classList.add('hidden');
+  setTripLocked(false);
 }
 
 // ---------- estimate and booking ----------
 
 async function getEstimate() {
-  setError('booking-error', '');
-  state.selectedService = null;
-  $('#book-btn').classList.add('hidden');
+  if (!state.origin || !state.destination || state.bookingId) return;
+  resetQuote();
+  const seq = state.estimateSeq;
+  const { origin, destination } = state;
   $('#services').textContent = 'Calculant…';
+  $('#estimate-btn').disabled = true;
   try {
     const data = await apiFetch('/booking/data-request', {
       query: {
-        departureX: state.origin.x,
-        departureY: state.origin.y,
-        arrivalX: state.destination.x,
-        arrivalY: state.destination.y,
+        departureX: origin.x,
+        departureY: origin.y,
+        arrivalX: destination.x,
+        arrivalY: destination.y,
         date: new Date().toISOString(),
         metodePagament: 0, // 0 = cash (Efectiu)
         detallMetodePagament: 0,
         immediat: true,
       },
     });
+    if (seq !== state.estimateSeq) return; // the points changed while waiting
     const taxi = (data.groupService || []).find((g) => g.profileId === 0);
     state.services = taxi?.services || [];
     state.info = data.info || {};
+    state.quote = { origin, destination };
     renderServices();
     drawRoute(state.info.wkt);
   } catch (err) {
+    if (seq !== state.estimateSeq) return;
     $('#services').textContent = '';
     setError('booking-error', `No s'han pogut obtenir preus: ${err.message}`);
+  } finally {
+    refreshEstimateButton();
   }
 }
 
@@ -413,6 +599,7 @@ function renderServices() {
 }
 
 function selectService(s, el) {
+  if (state.bookingId) return;
   state.selectedService = s;
   document.querySelectorAll('.service').forEach((n) => n.classList.remove('selected'));
   el.classList.add('selected');
@@ -422,8 +609,13 @@ function selectService(s, el) {
 }
 
 async function createBooking() {
-  if (!state.selectedService) return;
+  if (!state.selectedService || state.bookingId) return;
   setError('booking-error', '');
+  if (!quoteMatches(state.quote, state.origin, state.destination)) {
+    resetQuote();
+    refreshEstimateButton();
+    return setError('booking-error', 'Les adreces han canviat. Torna a calcular els preus.');
+  }
   const s = state.selectedService;
   const body = {
     responseVersion: 1,
@@ -459,6 +651,7 @@ async function createBooking() {
     const res = await apiFetch('/booking', { method: 'POST', body });
     state.bookingId = res.serviceId;
     saveActiveBooking(res.serviceId);
+    setTripLocked(true);
     if (res.payment3ds2 && res.url3ds2) {
       const a = document.createElement('a');
       a.href = res.url3ds2;
@@ -493,12 +686,7 @@ function startPolling() {
       $('#booking-status').textContent =
         `Estat: ${STATUS_LABELS[code] || `Estat ${code ?? '?'}`}` + (vehicle ? ` — ${vehicle}` : '');
       drawTracking(b?.tracking);
-      if (code === 5 || code === 6 || code === 55) {
-        stopPolling();
-        clearActiveBooking();
-        $('#cancel-btn').classList.add('hidden');
-        setError('booking-error', '');
-      }
+      if (code === 5 || code === 6 || code === 55) endTrip();
     } catch (err) {
       $('#booking-status').textContent = `No s'ha pogut consultar l'estat: ${err.message}`;
     }
@@ -573,10 +761,8 @@ async function cancelBooking() {
       body: {},
       query: { clientId: CLIENT_ID },
     });
-    stopPolling();
-    clearActiveBooking();
+    endTrip();
     $('#booking-status').textContent = 'Reserva cancel·lada.';
-    $('#cancel-btn').classList.add('hidden');
   } catch (err) {
     setError('booking-error', `No s'ha pogut cancel·lar: ${err.message}`);
   }
@@ -775,7 +961,7 @@ async function importToken() {
   const session = { ...exportableSession(t), token_type: t.token_type || 'bearer' };
   state.session = session;
   saveSession(session);
-  clearActiveBooking(); // the previous account's active booking must not keep polling
+  endTrip(); // the previous account's active booking must not keep polling
   $('#token-input').value = '';
   try {
     session.user = await apiFetch(`/users/${encodeURIComponent(session.userId)}`);
@@ -832,23 +1018,23 @@ function init() {
   $('#token-hide-btn').addEventListener('click', hideRevealedToken);
   $('#token-import-btn').addEventListener('click', importToken);
 
-  // The form has no submit button: Enter and the Cerca buttons each search one field.
+  // The form has no submit button: typing, Enter and the Cerca buttons each search one field.
   $('#address-form').addEventListener('submit', (e) => e.preventDefault());
   for (const kind of ['origin', 'destination']) {
-    $(`[name="${kind}"]`).addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return;
-      e.preventDefault();
-      searchField(kind);
-    });
+    const input = $(`[name="${kind}"]`);
+    input.addEventListener('input', () => onAddressInput(kind));
+    input.addEventListener('keydown', (e) => onAddressKey(e, kind));
     $(`[data-search="${kind}"]`).addEventListener('click', () => searchField(kind));
   }
-  document.querySelectorAll('[data-pick]').forEach((btn) =>
-    btn.addEventListener('click', () => {
-      state.pickMode = btn.dataset.pick;
-      $('#map-hint').textContent =
-        `Fes clic al mapa per triar ${state.pickMode === 'origin' ? "l'origen" : 'la destinació'}.`;
-    }),
-  );
+  document
+    .querySelectorAll('[data-pick]')
+    .forEach((btn) =>
+      btn.addEventListener('click', () => setPickMode(state.pickMode === btn.dataset.pick ? null : btn.dataset.pick)),
+    );
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.pickMode) setPickMode(null);
+  });
+  $('#locate-btn').addEventListener('click', useMyLocation);
   $('#estimate-btn').addEventListener('click', getEstimate);
   $('#book-btn').addEventListener('click', createBooking);
   $('#cancel-btn').addEventListener('click', cancelBooking);
@@ -860,6 +1046,7 @@ function init() {
     const activeId = readActiveBooking();
     if (activeId) {
       state.bookingId = activeId;
+      setTripLocked(true);
       $('#cancel-btn').classList.remove('hidden');
       startPolling();
     }

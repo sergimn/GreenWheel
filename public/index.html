@@ -89,7 +89,9 @@
       <div id="map" class="map"></div>
 
       <aside class="sidebar">
-        <p class="hint" id="map-hint">Tria origen i destinació: escriu una adreça o fes clic al mapa.</p>
+        <p class="hint" id="map-hint">
+          Tria origen i destinació: escriu una adreça, fes clic al mapa o fes servir la teva ubicació.
+        </p>
 
         <form id="address-form" class="form">
           <label
@@ -97,26 +99,21 @@
             <div class="row">
               <input name="origin" placeholder="Carrer, número, ciutat" autocomplete="off" />
               <button type="button" class="ghost" data-search="origin">Cerca</button>
-              <button type="button" class="ghost" data-pick="origin">Mapa</button>
+              <button type="button" class="ghost" data-pick="origin" aria-pressed="false">Mapa</button>
             </div>
           </label>
+          <button type="button" id="locate-btn" class="link">📍 Fes servir la meva ubicació</button>
+          <div class="results" data-results="origin" aria-live="polite"></div>
           <label
             >Destinació
             <div class="row">
               <input name="destination" placeholder="Carrer, número, ciutat" autocomplete="off" />
               <button type="button" class="ghost" data-search="destination">Cerca</button>
-              <button type="button" class="ghost" data-pick="destination">Mapa</button>
+              <button type="button" class="ghost" data-pick="destination" aria-pressed="false">Mapa</button>
             </div>
           </label>
+          <div class="results" data-results="destination" aria-live="polite"></div>
         </form>
-        <div id="search-results" class="results"></div>
-
-        <label class="form"
-          >Quan
-          <select id="when">
-            <option value="now">Ara mateix</option>
-          </select>
-        </label>
 
         <button id="estimate-btn" class="primary" disabled>Veure preus</button>
         <div id="services" class="services"></div>

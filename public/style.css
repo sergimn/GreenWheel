@@ -427,3 +427,32 @@ button.full {
     margin: 16px;
   }
 }
+
+/* Picking a point on the map */
+#map.picking {
+  cursor: crosshair;
+}
+button.ghost[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+button.link {
+  align-self: flex-start;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.9rem;
+}
+.results:empty {
+  display: none;
+}
+.results {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.services.locked .service {
+  cursor: default;
+}
+input:disabled {
+  opacity: 0.7;
+}
