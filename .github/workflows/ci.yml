@@ -21,6 +21,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # .node-version names a Node.js the runner image doesn't have, so setup-node would download it and copy
+      # it into the tool cache on every run (10-40 s on ubuntu-slim). Restoring that tool cache folder
+      # first lets setup-node find it there.
+      - name: Read the Node.js version
+        id: node
+        run: echo "version=$(cat .node-version)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.tool_cache }}/node/${{ steps.node.outputs.version }}
+          key: node-${{ runner.os }}-${{ runner.arch }}-${{ steps.node.outputs.version }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
@@ -50,12 +60,45 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # .node-version names a Node.js the runner image doesn't have, so setup-node would download it and copy
+      # it into the tool cache on every run (10-40 s on ubuntu-slim). Restoring that tool cache folder
+      # first lets setup-node find it there.
+      - name: Read the Node.js version
+        id: node
+        run: echo "version=$(cat .node-version)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.tool_cache }}/node/${{ steps.node.outputs.version }}
+          key: node-${{ runner.os }}-${{ runner.arch }}-${{ steps.node.outputs.version }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - run: npx playwright install --with-deps chromium
+      # One cache for the browser and the .deb files of its system libraries, per Playwright version and
+      # runner image. Downloading the .debs was the slowest part of the install (about 16 s); apt still
+      # installs them on every run, and downloads any that the image has since updated.
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: playwright-cache
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.cache/playwright-debs
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS }}-${{ steps.playwright.outputs.version }}
+      - name: Put the cached .deb files where apt looks for them
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: sudo cp ~/.cache/playwright-debs/*.deb /var/cache/apt/archives/
+      # Headless tests only need the headless shell, not the full Chrome for Testing.
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Keep the downloaded .deb files for the cache
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.cache/playwright-debs
+          find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp {} ~/.cache/playwright-debs/ \;
+          ls ~/.cache/playwright-debs | wc -l
       # The tests answer every outside request themselves: no real taxi API calls, no network needed.
       - run: npm run test:e2e
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
