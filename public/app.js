@@ -11,16 +11,21 @@ import {
   exportableSession,
   formatDate,
   formatDistance,
+  formatDuration,
+  formatEuroRange,
+  formatEuros,
   formatPrice,
   CITY_BOX,
   METRO_BOX,
   mergeSearchHits,
   nominatimSearchUrl,
   parseActiveBooking,
+  parseLineString,
   quoteMatches,
   resolveLocale,
   shortAddress,
 } from './lib/format.js';
+import { alertFor, alertsState, DEFAULT_TITLE, pageTitle } from './lib/alerts.js';
 import {
   ageText,
   getLocale,
@@ -35,7 +40,29 @@ import { createPoller } from './lib/poller.js';
 import { formatElapsed, searchDuration, searchHintKey, searchSeconds } from './lib/search.js';
 import { KEYS, readItem, readJson, removeItem, writeItem, writeJson } from './lib/storage.js';
 import { PHASE, phaseStep, stepStates, tripStatus } from './lib/trip.js';
-import { addOsmTiles, BARCELONA, clearTracking, drawRoute, drawTracking, drawTripMap, noTracking } from './map.js';
+import {
+  approachText,
+  assignmentText,
+  cleanTrail,
+  formatPlate,
+  isPositionStale,
+  notePosition,
+  positionAgeText,
+} from './lib/approach.js';
+import {
+  addCenterControl,
+  addOsmTiles,
+  BARCELONA,
+  centerOnTaxi,
+  clearTracking,
+  drawRoute,
+  drawTracking,
+  drawTripMap,
+  noTracking,
+  setTaxiStale,
+  watchUserMoves,
+} from './map.js';
+import { tripSummary } from './lib/summary.js';
 import { setSignedIn, showView } from './views.js';
 
 /** @typedef {import('./lib/api.js').Session} Session */
@@ -85,6 +112,15 @@ const state = {
   /** @type {any} */
   routeLine: null,
   tracking: noTracking(),
+  /** @type {import('./lib/approach.js').PositionSeen | null} when this page saw the taxi's position change */
+  positionSeen: null,
+  /** @type {[number, number] | null} the active booking's pickup, for the approach view */
+  pickup: null,
+  /** @type {HTMLButtonElement | null} the map's "Centra el taxi" button */
+  centerBtn: null,
+  approachDistance: '', // "A uns 100 m" while approaching, else empty
+  /** @type {ReturnType<typeof setInterval> | null} ages the taxi's position between polls */
+  ageTimer: null,
   /** @type {any} the Leaflet map in the history detail */
   tripMap: null,
   /** @type {{ origin: Point, destination: Point } | null} the points the shown prices were asked for */
@@ -102,6 +138,8 @@ const state = {
   retryServiceId: null,
   /** @type {Partial<Record<PointKind, ReturnType<typeof setTimeout>>>} */
   searchTimers: {},
+  /** @type {string | number | null} the finished booking the summary shows */
+  summaryBookingId: null,
 };
 
 // True while a booking is being sent or is active: the trip can't be changed then.
@@ -205,6 +243,7 @@ function logout() {
   leaveTrip(); // the stored booking stays, so the same user picks it up again after signing in
   state.session = null;
   removeItem(KEYS.session);
+  showAlertsNote('');
   showLogin();
 }
 
@@ -213,11 +252,13 @@ function logout() {
 function showLogin() {
   showView('login');
   setSignedIn(false);
+  renderAlertsButton();
 }
 
 function showBooking() {
   showView('booking');
   setSignedIn(true);
+  renderAlertsButton();
   initMap();
   setTimeout(() => state.map.invalidateSize(), 0);
 }
@@ -238,6 +279,14 @@ function backToBooking() {
 function initMap() {
   if (state.map) return;
   state.map = addOsmTiles(L.map('map').setView(BARCELONA, 13));
+  // Only moves made while a taxi is shown count: earlier ones were about the addresses.
+  watchUserMoves(state.map, () => {
+    if (state.tracking.car) state.tracking.follow = false;
+  });
+  state.centerBtn = addCenterControl(state.map, () => {
+    state.tracking.follow = true;
+    centerOnTaxi(state.map, state.tracking, approaching() ? state.pickup : null);
+  });
   state.map.on('click', async (/** @type {any} */ e) => {
     if (!state.pickMode) return;
     const kind = state.pickMode;
@@ -504,20 +553,28 @@ function setTripLocked(locked, { keepQuote = false } = {}) {
 }
 
 // Stops tracking on this page and frees the form, without forgetting the stored booking.
-/** @param {{ keepStatus?: boolean }} [options] keepStatus: leave the last headline and steps on screen */
-function leaveTrip({ keepStatus = false } = {}) {
+/**
+ * @param {{ keepStatus?: boolean, keepTrail?: boolean }} [options] keepStatus: leave the last headline and
+ *   steps on screen; keepTrail: leave the taxi's trail on the map, for the trip summary
+ */
+function leaveTrip({ keepStatus = false, keepTrail = false } = {}) {
   stopPolling();
   stopSearchTimer();
   hideNoTaxi();
   state.bookingId = null;
   state.cancelRequested = false;
   state.phase = null;
-  state.tracking = clearTracking(state.tracking);
+  if (!keepTrail) state.tracking = clearTracking(state.tracking);
+  state.positionSeen = null;
+  state.pickup = null;
+  showVehicle(null);
   $('#cancel-btn').classList.add('hidden');
   if (!keepStatus) {
     setBookingStatus('', { silent: true });
     announce('', false);
     renderSteps(-1);
+    closeTripSummary();
+    setTitlePhase(null);
   }
   showPaymentLink(null);
   setTripLocked(false);
@@ -577,9 +634,10 @@ function showPaymentLink(url) {
 }
 
 // The trip is over: forget it and free the form for a new one. The last status line stays.
-function endTrip() {
+/** @param {{ keepTrail?: boolean }} [options] keepTrail: a finished trip keeps its trail beside the summary */
+function endTrip({ keepTrail = false } = {}) {
   removeItem(KEYS.activeBooking);
-  leaveTrip({ keepStatus: true });
+  leaveTrip({ keepStatus: true, keepTrail });
 }
 
 // Picks up tracking of this user's booking from a previous visit or sign-in.
@@ -674,6 +732,7 @@ function hideNoTaxi() {
 
 async function getEstimate() {
   if (!state.origin || !state.destination || tripBusy()) return;
+  closeTripSummary(); // a new trip: the last one's trail would get in the way
   resetQuote();
   const seq = state.estimateSeq;
   const { origin, destination } = state;
@@ -781,6 +840,7 @@ async function createBooking() {
   hideNoTaxi();
   const serviceId = state.selectedService.id;
   state.bookingInFlight = true;
+  closeTripSummary();
   setTripLocked(true);
   renderSteps(-1);
   setBookingStatus(t('booking.sending'));
@@ -820,20 +880,28 @@ async function createBooking() {
 function applyBooking(b) {
   const previous = state.phase;
   const { phase, text, urgent } = tripStatus(b, previous);
-  state.phase = phase;
   // Our own cancel normally ends the trip itself; this catches one whose answer was lost, which
-  // would otherwise look like no taxi was found.
+  // would otherwise look like no taxi was found (headline, page title and alert).
   const ownCancel = phase === PHASE.NO_TAXI && state.cancelRequested;
+  const shown = ownCancel ? PHASE.CANCELLED : phase;
+  const alert = alertFor(previous, shown);
+  state.phase = phase;
   setBookingStatus(ownCancel ? t('booking.cancelled') : text, { urgent });
   renderSteps(phaseStep(phase));
-  state.tracking = drawTracking(state.map, state.tracking, b.tracking);
+  setTitlePhase(shown);
+  if (alert) sendAlert(alert);
+  showVehicle(b, phase); // also draws the taxi and its trail
   updateSearch(b, phase, previous);
-  if (!isFinalStatus(b.status)) return;
-  const retryServiceId = state.retryServiceId;
-  endTrip();
-  if (phase === PHASE.NO_TAXI && !ownCancel) {
-    state.retryServiceId = retryServiceId;
-    showNoTaxi(b);
+  if (phase === PHASE.FINISHED) {
+    showTripSummary(b);
+    endTrip({ keepTrail: true });
+  } else if (isFinalStatus(b.status)) {
+    const retryServiceId = state.retryServiceId;
+    endTrip();
+    if (phase === PHASE.NO_TAXI && !ownCancel) {
+      state.retryServiceId = retryServiceId;
+      showNoTaxi(b);
+    }
   }
 }
 
@@ -870,6 +938,7 @@ function startPolling() {
         // This account can't read the booking, so it can't track or cancel it either.
         setBookingStatus(t('booking.notFound'));
         renderSteps(-1);
+        setTitlePhase(null);
         endTrip();
         return;
       }
@@ -879,6 +948,68 @@ function startPolling() {
   });
   state.poller = poller;
   poller.start();
+}
+
+// Phases in which the taxi is driving to the pickup: the map follows it and the distance is shown.
+/** @type {readonly import('./lib/trip.js').Phase[]} */
+const APPROACH_PHASES = [PHASE.LOCATING, PHASE.APPROACHING, PHASE.ARRIVING];
+const approaching = () => APPROACH_PHASES.includes(/** @type {any} */ (state.phase));
+
+// The car card (plate, make, when it was assigned), the taxi on the map, its distance to the pickup
+// and how old its position is. null hides them all.
+/** @param {import('./lib/model.js').Booking | null} b @param {import('./lib/trip.js').Phase | null} [phase] */
+function showVehicle(b, phase = null) {
+  const card = $('#vehicle-card');
+  const line = $('#approach-status');
+  const step = phase ? phaseStep(phase) : -1;
+  // From assignment until the trip ends. Afterwards the headline keeps the car.
+  const assigned = Boolean(b?.plate) && step >= 1 && step <= 3;
+  card.classList.toggle('hidden', !assigned);
+  card.classList.toggle('at-door', phase === PHASE.AT_DOOR);
+  if (!b) {
+    line.classList.add('hidden');
+    state.centerBtn?.classList.add('hidden');
+    if (state.ageTimer) clearInterval(state.ageTimer);
+    state.ageTimer = null;
+    return;
+  }
+  const locale = getLocale();
+  if (assigned) {
+    $('#vehicle-plate').textContent = formatPlate(b.plate);
+    $('#vehicle-make').textContent = b.vehicleMake || '';
+    $('#vehicle-assigned').textContent = assignmentText(b.createdAt, b.assignedAt, { locale });
+  }
+  state.pickup = b.pickup;
+  const now = Date.now();
+  const trail = cleanTrail(parseLineString(b.tracking));
+  state.positionSeen = notePosition(state.positionSeen, trail, now);
+  state.tracking = drawTracking(state.map, state.tracking, b.tracking, { pickup: b.pickup, fit: approaching() });
+  setTaxiStale(state.tracking, isPositionStale(state.positionSeen, now));
+  state.centerBtn?.classList.toggle('hidden', !state.tracking.car);
+  // Until the taxi has a position the headline says it's being located; the distance only matters
+  // until it's at the door, and once it's arriving the headline says so.
+  state.approachDistance = phase === PHASE.APPROACHING ? approachText(trail, b.pickup, locale) : '';
+  writeApproachLine(now);
+  // Polls back off when they fail, and the position keeps getting older meanwhile.
+  if (!state.ageTimer) state.ageTimer = setInterval(refreshPositionAge, 5000);
+}
+
+// The line under the car card: distance to the pickup and the age of the position, while approaching.
+/** @param {number} now */
+function writeApproachLine(now) {
+  const line = $('#approach-status');
+  const shown = state.phase === PHASE.APPROACHING || state.phase === PHASE.ARRIVING;
+  line.textContent = shown
+    ? [state.approachDistance, positionAgeText(state.positionSeen, now)].filter(Boolean).join(' · ')
+    : '';
+  line.classList.toggle('hidden', !line.textContent);
+}
+
+// Between polls, and while they fail, the taxi on screen is the last one seen: age it and dim it.
+function refreshPositionAge() {
+  const now = Date.now();
+  setTaxiStale(state.tracking, isPositionStale(state.positionSeen, now));
+  writeApproachLine(now);
 }
 
 function stopPolling() {
@@ -921,6 +1052,7 @@ async function cancelBooking() {
     }
     endTrip();
     renderSteps(-1);
+    setTitlePhase(null);
     setBookingStatus(t('booking.cancelled'), { urgent: true });
   } catch (err) {
     if (movedOn()) return;
@@ -940,6 +1072,126 @@ async function cancelBooking() {
   } finally {
     state.cancelling = false;
   }
+}
+
+// ---------- alerts (opt-in: only the Avisos button turns them on, and only its press asks the browser) ----------
+
+const notificationsSupported = () => typeof Notification !== 'undefined';
+
+function currentAlertsState() {
+  const supported = notificationsSupported();
+  return alertsState({
+    supported,
+    permission: supported ? Notification.permission : null,
+    wanted: readItem(KEYS.alerts) === 'on',
+  });
+}
+
+function renderAlertsButton() {
+  const btn = $('#alerts-btn');
+  const alerts = currentAlertsState();
+  btn.classList.toggle('hidden', !state.session || alerts === 'unsupported');
+  btn.setAttribute('aria-pressed', String(alerts === 'on'));
+  btn.title = t(`alerts.${alerts}Title`);
+}
+
+async function toggleAlerts() {
+  if (!notificationsSupported()) return;
+  if (currentAlertsState() === 'on') {
+    writeItem(KEYS.alerts, 'off');
+    return renderAlertsButton();
+  }
+  // The passenger pressed the button: this is the only place the permission prompt can appear.
+  let permission = Notification.permission;
+  if (permission === 'default') {
+    try {
+      permission = await Notification.requestPermission();
+    } catch {
+      permission = Notification.permission;
+    }
+  }
+  writeItem(KEYS.alerts, permission === 'granted' ? 'on' : 'off');
+  renderAlertsButton();
+  // Blocked in the browser: say so where it can be seen and heard, not only in the tooltip.
+  showAlertsNote(permission === 'denied' ? t('alerts.blockedTitle') : '');
+}
+
+/** @type {ReturnType<typeof setTimeout> | undefined} */
+let alertsNoteTimer;
+/** A short note under the top bar, only ever in answer to a press of Avisos. @param {string} text */
+function showAlertsNote(text) {
+  const note = $('#alerts-note');
+  clearTimeout(alertsNoteTimer);
+  // Emptied first and written a frame later, so a second press is announced again.
+  note.textContent = '';
+  if (!text) return;
+  requestAnimationFrame(() => (note.textContent = text));
+  alertsNoteTimer = setTimeout(() => showAlertsNote(''), 10000);
+}
+
+/** Tells the passenger about a moment that matters, if they turned alerts on. @param {import('./lib/alerts.js').AlertKind} kind */
+function sendAlert(kind) {
+  if (currentAlertsState() !== 'on') return;
+  // A visible page already shows and announces the new status; a short buzz is enough there.
+  if (document.visibilityState === 'visible') {
+    navigator.vibrate?.(200);
+    return;
+  }
+  try {
+    new Notification(t(`alert.${kind}`), { tag: 'gw-trip', icon: 'logo.svg', lang: getLocale() });
+  } catch {
+    // Some mobile browsers only show notifications from a service worker. The page title still changes.
+  }
+}
+
+/** The tab title follows the trip, so it can be read from another tab. @param {string | null} phase */
+function setTitlePhase(phase) {
+  document.title = phase ? pageTitle(phase, t) : DEFAULT_TITLE;
+}
+
+// ---------- trip summary, when a trip finishes ----------
+
+/** @param {import('./lib/model.js').Booking} b a finished booking */
+function showTripSummary(b) {
+  const box = $('#trip-summary');
+  const s = tripSummary(b, getLocale(), t, paymentLabel);
+  box.querySelector('.summary-price').textContent = s.price;
+  box.querySelector('.summary-estimate').textContent = s.estimate;
+  const facts = box.querySelector('.summary-facts');
+  facts.innerHTML = '';
+  for (const text of [s.payment, s.distance, s.duration, t('summary.booking', { id: s.id })]) {
+    if (!text) continue;
+    const li = document.createElement('li');
+    li.textContent = text;
+    facts.appendChild(li);
+  }
+  state.summaryBookingId = s.id;
+  box.classList.remove('hidden');
+}
+
+// Hides the summary and the finished trip's trail.
+// Also clears the title a trip that ended without a summary (no taxi, not found) left behind.
+function closeTripSummary() {
+  setTitlePhase(null);
+  if (state.summaryBookingId == null) return;
+  state.summaryBookingId = null;
+  $('#trip-summary').classList.add('hidden');
+  state.tracking = clearTracking(state.tracking);
+}
+
+// Tanca: hiding the summary would drop the keyboard focus on the page, so it goes to the next step.
+function onSummaryClose() {
+  closeTripSummary();
+  const next = $('#estimate-btn').disabled ? $('[name="origin"]') : $('#estimate-btn');
+  next.focus();
+}
+
+async function openSummaryInHistory() {
+  const id = state.summaryBookingId;
+  if (id == null) return;
+  showHistory();
+  $('#history-back-btn').focus(); // the pressed button is now hidden with the booking screen
+  await loadBookingDetail(id);
 }
 
 // ---------- history (taxi bookings: GET /booking-rent/user/{id}, details: GET /booking/{id}) ----------
@@ -990,12 +1242,15 @@ async function loadBookingDetail(id) {
       ['detail.service', pickText(b.serviceName, locale)],
       ['detail.origin', b.originAddress],
       ['detail.destination', b.destinationAddress],
-      ['detail.estimatedPrice', b.estimatedPrice ? `${b.estimatedPrice.min} – ${b.estimatedPrice.max} €` : ''],
-      ['detail.finalPrice', b.finalPrice != null ? `${b.finalPrice} €` : ''],
+      [
+        'detail.estimatedPrice',
+        b.estimatedPrice ? formatEuroRange(b.estimatedPrice.min, b.estimatedPrice.max, locale) : '',
+      ],
+      ['detail.finalPrice', formatEuros(b.finalPrice, locale)],
       ['detail.estimatedDistance', b.estimatedDistance ? formatDistance(b.estimatedDistance, locale) : ''],
-      ['detail.estimatedDuration', b.estimatedDuration || ''],
+      ['detail.estimatedDuration', formatDuration(b.estimatedDuration) || b.estimatedDuration || ''],
       ['detail.realDistance', b.realDistance != null ? formatDistance(b.realDistance, locale) : ''],
-      ['detail.realDuration', b.realDuration || ''],
+      ['detail.realDuration', formatDuration(b.realDuration) || b.realDuration || ''],
       ['detail.vehicle', b.vehicle],
       ['detail.payment', paymentLabel(b.paymentMethod)],
       ['detail.assigned', formatDate(b.assignedAt, locale)],
@@ -1096,6 +1351,7 @@ function setLocale(code) {
   translatePage(document);
   $('#app-version').title = t('top.version', { version: window.GW_VERSION || 'dev' });
   if (state.services.length) renderServices();
+  renderAlertsButton(); // translatePage reset its title
 }
 
 // ---------- wiring ----------
@@ -1157,6 +1413,11 @@ function init() {
   document.addEventListener('visibilitychange', pollIfVisible);
   window.addEventListener('pageshow', (e) => e.persisted && pollIfVisible());
   window.addEventListener('online', pollIfVisible);
+  $('#alerts-btn').addEventListener('click', toggleAlerts);
+  $('#summary-close-btn').addEventListener('click', onSummaryClose);
+  $('#summary-history-btn').addEventListener('click', openSummaryInHistory);
+  // A permission changed in the browser settings shows on the button when the passenger comes back.
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && renderAlertsButton());
 
   const saved = readJson(KEYS.session);
   if (saved?.access_token) {

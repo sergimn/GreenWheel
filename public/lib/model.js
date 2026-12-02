@@ -78,8 +78,10 @@ export const TAXI_PROFILE_ID = 0;
  * @property {number | string | null} realDistance
  * @property {string | null} realDuration
  * @property {string} vehicle  "brand · plate", or empty
- * @property {number | null} paymentMethod  see PAYMENT
+ * @property {string | null} vehicleMake  make and model as one text, e.g. "Toyota Corolla Sedan"
+ * @property {string | null} plate  as the API sends it, e.g. "6754MSX"
  * @property {string | null} createdAt  when the booking was made
+ * @property {number | null} paymentMethod  see PAYMENT
  * @property {string | null} assignedAt
  * @property {string | null} finishedAt
  * @property {string | null} cancelledAt
@@ -153,8 +155,10 @@ export function normalizeBooking(raw) {
     realDistance: positive(b.realDistance),
     realDuration: b.realDuration || null,
     vehicle: [b.marca, b.matricula].filter(Boolean).join(' · '),
-    paymentMethod: b.metodePagament ?? null,
+    vehicleMake: b.marca || null,
+    plate: b.matricula || null,
     createdAt: b.dataCreacio || null,
+    paymentMethod: b.metodePagament ?? null,
     assignedAt: b.dataAssignacio || null,
     finishedAt: b.dataFinalitzacio || null,
     cancelledAt: b.dataCancelacio || null,

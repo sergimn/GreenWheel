@@ -1,4 +1,6 @@
-import { API, expect, SESSION, signIn, test } from './fixtures.js';
+import { API, expect, resumeBooking, SESSION, signIn, test } from './fixtures.js';
+
+/* global window, document -- the callbacks passed to addInitScript and evaluate run in the page */
 
 test.afterEach(({ pageErrors, unexpected }) => {
   expect(pageErrors, 'console errors').toEqual([]);
@@ -58,7 +60,7 @@ test('signed in: the history lists past trips and shows their details', async ({
   await row.click();
   const detail = page.locator('#history-detail');
   await expect(detail).toContainText(`Reserva${API.detail.id}`);
-  await expect(detail).toContainText('Preu final12.40 €');
+  await expect(detail).toContainText('Preu final12,40 €');
   await expect(detail).toContainText('VehicleToyota · 1234ABC');
   await expect(detail).toContainText('PagamentEfectiu');
   await expect(page.locator('#trip-map .leaflet-overlay-pane path')).toHaveCount(4); // 2 lines, start and end;
@@ -337,6 +339,215 @@ test('live booking: a cancel that answers after signing out changes nothing on s
   await expect(page.locator('#booking-alert')).toHaveText('');
 });
 
+// A stand-in for the browser's Notification API that records every permission request and alert.
+async function stubNotifications(page, permission = 'default') {
+  await page.addInitScript((initial) => {
+    window.__alerts = { requests: 0, shown: [] };
+    class FakeNotification {
+      static permission = initial;
+      static async requestPermission() {
+        window.__alerts.requests++;
+        FakeNotification.permission = 'granted';
+        return 'granted';
+      }
+      constructor(title) {
+        window.__alerts.shown.push(title);
+      }
+    }
+    window.Notification = FakeNotification;
+  }, permission);
+}
+
+test('alerts: opt-in only, from the Avisos button, never asked on load', async ({ page }) => {
+  await stubNotifications(page);
+  await signIn(page);
+  await page.goto('/');
+  const btn = page.getByRole('button', { name: 'Avisos' });
+  await expect(btn).toBeVisible();
+  await expect(btn).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => window.__alerts.requests)).toBe(0);
+
+  await btn.click();
+  await expect(btn).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => window.__alerts.requests)).toBe(1);
+
+  await btn.click();
+  await expect(btn).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => window.__alerts.requests)).toBe(1);
+});
+
+test('alerts: signed out, there is no Avisos button', async ({ page }) => {
+  await stubNotifications(page);
+  await page.goto('/');
+  await expect(page.locator('#login-view')).toBeVisible();
+  await expect(page.locator('#alerts-btn')).toBeHidden();
+});
+
+test('live booking: the tab title follows the trip, and a hidden tab gets alerts only when turned on', async ({
+  page,
+}) => {
+  const id = 779;
+  let live = { id, estat: 1 };
+  await page.clock.install();
+  await stubNotifications(page, 'granted');
+  await signIn(page);
+  await page.addInitScript(
+    (active) => {
+      localStorage.setItem('gw-active-booking', JSON.stringify(active));
+      localStorage.setItem('gw-alerts', 'on');
+      Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' });
+    },
+    { id: String(id), userId: SESSION.userId },
+  );
+  await page.route(`**/api/booking/${id}`, (route) => route.fulfill({ json: live }));
+  await page.goto('/');
+  await expect(page).toHaveTitle('Cercant taxi · Green Wheel');
+
+  live = { id, estat: 2, dataAssignacio: '2026-12-01T10:02:41Z' };
+  await page.clock.runFor(8000);
+  await expect(page).toHaveTitle('Taxi assignat · Green Wheel');
+  live = { ...live, estat: 3 };
+  await page.clock.runFor(8000);
+  await expect(page).toHaveTitle('A la porta · Green Wheel');
+  expect(await page.evaluate(() => window.__alerts.shown)).toEqual(['Taxi assignat', 'El taxi és a la porta']);
+  expect(await page.evaluate(() => window.__alerts.requests)).toBe(0);
+});
+
+test('live booking: a finished trip shows its summary and keeps the trail', async ({ page }) => {
+  const id = 780;
+  let live = { id, estat: 4, tracking: 'LINESTRING(2.1404 41.3790, 2.1600 41.3900)' };
+  await page.clock.install();
+  await signIn(page);
+  await page.addInitScript(
+    (active) => {
+      localStorage.setItem('gw-active-booking', JSON.stringify(active));
+    },
+    { id: String(id), userId: SESSION.userId },
+  );
+  await page.route(`**/api/booking/${id}`, (route) => route.fulfill({ json: live }));
+  await page.goto('/');
+  await expect(page.locator('#booking-status')).not.toBeEmpty();
+
+  live = {
+    ...live,
+    estat: 5,
+    import: 12.95,
+    importEstimatMin: 11.7,
+    importEstimatMax: 14.6,
+    metodePagament: 0,
+    realDistance: '4.1',
+    realDuration: '00:18:49',
+    tracking: 'LINESTRING(2.1404 41.3790, 2.1600 41.3900, 2.1870 41.4036)',
+  };
+  await page.clock.runFor(8000);
+  const summary = page.getByRole('region', { name: 'Viatge acabat' });
+  await expect(summary).toBeVisible();
+  await expect(summary).toContainText('Preu final 12,95 €');
+  await expect(summary).toContainText("dins l'estimació 11,70 – 14,60 €");
+  await expect(summary).toContainText('En efectiu al taxista');
+  await expect(summary).toContainText('4,10 km');
+  await expect(summary).toContainText('19 min des que el taxi va arribar');
+  await expect(summary).toContainText(`Reserva ${id}`);
+  await expect(page).toHaveTitle('Viatge acabat · Green Wheel');
+  await expect(page.locator('#map .leaflet-overlay-pane path')).toHaveCount(1); // the trail stays
+
+  await summary.getByRole('button', { name: 'Tanca' }).click();
+  await expect(summary).toBeHidden();
+  await expect(page.locator('[name="origin"]')).toBeFocused();
+  await expect(page.locator('#map .leaflet-overlay-pane path')).toHaveCount(0);
+  await expect(page).toHaveTitle('Green Wheel · Taxi');
+});
+
+test('live booking: with alerts off, a hidden tab gets no notification', async ({ page }) => {
+  const id = 781;
+  let live = { id, estat: 1 };
+  await page.clock.install();
+  await stubNotifications(page, 'granted'); // allowed once, but the passenger turned Avisos off
+  await signIn(page);
+  await page.addInitScript(
+    (active) => {
+      localStorage.setItem('gw-active-booking', JSON.stringify(active));
+      Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' });
+    },
+    { id: String(id), userId: SESSION.userId },
+  );
+  await page.route(`**/api/booking/${id}`, (route) => route.fulfill({ json: live }));
+  await page.goto('/');
+  await expect(page).toHaveTitle('Cercant taxi · Green Wheel');
+  live = { id, estat: 3, dataAssignacio: '2026-12-01T10:02:41Z' };
+  await page.clock.runFor(8000);
+  await expect(page).toHaveTitle('A la porta · Green Wheel'); // the title still follows the trip
+  expect(await page.evaluate(() => window.__alerts.shown)).toEqual([]);
+});
+
+test('alerts: blocked in the browser, pressing Avisos says so on the page', async ({ page }) => {
+  await stubNotifications(page, 'denied');
+  await signIn(page);
+  await page.goto('/');
+  await expect(page.locator('#alerts-note')).toBeEmpty();
+  await page.locator('#history-btn').click(); // the note shows on every screen, not only booking
+  await page.getByRole('button', { name: 'Avisos' }).click();
+  await expect(page.locator('#alerts-note')).toContainText('El navegador bloqueja els avisos');
+  await expect(page.getByRole('button', { name: 'Avisos' })).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => window.__alerts.requests)).toBe(0);
+});
+
+test('signed in: an assigned taxi shows its car and how far it is', async ({ page }) => {
+  await signIn(page);
+  await resumeBooking(page, API.active.id);
+  await page.goto('/');
+  const card = page.getByRole('region', { name: 'El teu taxi' });
+  await expect(card.locator('.plate')).toHaveText('1234 BCD');
+  await expect(card).toContainText('Marca Model');
+  await expect(card).toContainText('2 min 41 s després de reservar');
+  await expect(page.locator('#booking-status')).toHaveText('El taxi és de camí — Marca Model · 1234BCD');
+  // Seen for the first time on this page, so the position's age is a lower bound.
+  await expect(page.locator('#approach-status')).toHaveText(/^A uns 100 m · Posició de fa 10 s o més$/);
+  await expect(page.locator('.car-icon')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Centra el taxi' })).toBeVisible();
+});
+
+test('live booking: the map follows the taxi until the user moves it, and dims an old position', async ({ page }) => {
+  let live = { ...API.active };
+  await page.clock.install();
+  await signIn(page);
+  await resumeBooking(page, live.id);
+  let failing = false;
+  await page.route(`**/api/booking/${live.id}`, (route) =>
+    failing ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: live }),
+  );
+  await page.goto('/');
+  const line = page.locator('#approach-status');
+  await expect(line).toHaveText('A uns 100 m · Posició de fa 10 s o més');
+  const taxiInView = async () => {
+    const car = await page.locator('.car-icon').boundingBox();
+    const map = await page.locator('#map').boundingBox();
+    return Boolean(car && map && car.x >= map.x && car.x + car.width <= map.x + map.width && car.y >= map.y);
+  };
+  expect(await taxiInView()).toBe(true);
+
+  // The user drags the map away; a new point doesn't pull it back.
+  const map = page.locator('#map');
+  const box = await map.boundingBox();
+  await page.mouse.move(box.x + 200, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 200 + 1500, box.y + 200, { steps: 10 });
+  await page.mouse.up();
+  live = { ...live, tracking: `${live.tracking.slice(0, -1)}, 2.1410 41.3797)` };
+  await page.clock.runFor(8000);
+  await expect(line).toHaveText('A uns 100 m · Posició actualitzada ara');
+  expect(await taxiInView()).toBe(false);
+
+  await page.getByRole('button', { name: 'Centra el taxi' }).click();
+  expect(await taxiInView()).toBe(true);
+
+  // The API stops answering for 90 s: the last position keeps ageing and the taxi is dimmed.
+  failing = true;
+  await page.clock.runFor(96_000);
+  await expect(line).toHaveText('A uns 100 m · Posició de fa ~2 min');
+  await expect(page.locator('.car-icon')).toHaveClass(/stale/);
+});
+
 test('booking: the search timer runs, and a search with no taxi offers to book again', async ({ page }) => {
   const start = new Date('2026-12-02T16:00:00Z');
   await page.clock.install({ time: start });
@@ -412,6 +623,7 @@ test('live booking: a cancel sent before a reload is not shown as no taxi', asyn
   await page.goto('/');
   await expect(page.locator('#booking-status')).toHaveText('Reserva cancel·lada.');
   await expect(page.locator('#no-taxi')).toBeHidden();
+  await expect(page).not.toHaveTitle(/Cap taxi/);
 });
 
 test('live booking: after a refused cancel, a real no-taxi is shown as no taxi', async ({ page }) => {

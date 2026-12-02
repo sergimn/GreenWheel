@@ -7,6 +7,9 @@ import {
   escapeHtml,
   exportableSession,
   formatDistance,
+  formatDuration,
+  formatEuroRange,
+  formatEuros,
   formatPrice,
   hasPlannedRoute,
   nominatimSearchUrl,
@@ -145,4 +148,27 @@ test('parseActiveBooking: reads the new format and ids from older versions', () 
   assert.deepEqual(parseActiveBooking('12345'), { id: '12345', userId: null, cancelRequested: false });
   assert.deepEqual(parseActiveBooking('abc'), { id: 'abc', userId: null, cancelRequested: false });
   assert.equal(parseActiveBooking('{"id":"99","userId":7,"cancelRequested":true}')?.cancelRequested, true);
+});
+
+test('formatEuros: two decimals in the locale style, empty for no value', () => {
+  assert.equal(formatEuros(12.95, 'ca'), '12,95 €');
+  assert.equal(formatEuros('12.4', 'ca'), '12,40 €');
+  assert.equal(formatEuros(0, 'ca'), '0,00 €');
+  assert.equal(formatEuros(null), '');
+  assert.equal(formatEuros('abc'), '');
+});
+
+test('formatDuration: hh:mm:ss rounded to minutes', () => {
+  assert.equal(formatDuration('00:18:49'), '19 min');
+  assert.equal(formatDuration('00:17:11'), '17 min');
+  assert.equal(formatDuration('01:05:00'), '1 h 5 min');
+  assert.equal(formatDuration('03:19'), ''); // two parts are ambiguous
+  assert.equal(formatDuration(null), '');
+  assert.equal(formatDuration('soon'), '');
+});
+
+test('formatEuroRange: both ends in the locale style, empty if either is missing', () => {
+  assert.equal(formatEuroRange(11.7, '14.6', 'ca'), '11,70 – 14,60 €');
+  assert.equal(formatEuroRange(null, 14.6, 'ca'), '');
+  assert.equal(formatEuroRange(11.7, undefined, 'ca'), '');
 });
