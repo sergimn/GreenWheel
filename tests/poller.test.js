@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPoller, ERROR_BACKOFF_MS, nextDelay, POLL_INTERVAL_MS } from '../public/lib/poller.js';
+import { createPoller, ERROR_BACKOFF_MS, nextDelay, POLL_INTERVAL_MS, PollTimeoutError } from '../public/lib/poller.js';
 
 // A manual clock: timers run only when the test advances time.
 function fakeClock() {
@@ -16,7 +16,8 @@ function fakeClock() {
       return id;
     },
     clearTimer: (id) => timers.delete(id),
-    pending: () => [...timers.values()].map((t) => t.at - time),
+    // Timers that never fire (the default request timeout in these tests) are left out.
+    pending: () => [...timers.values()].map((t) => t.at - time).filter(Number.isFinite),
     async advance(ms) {
       const end = time + ms;
       for (;;) {
@@ -56,6 +57,7 @@ function setup(extra = {}) {
     now: clock.now,
     setTimer: clock.setTimer,
     clearTimer: clock.clearTimer,
+    timeoutMs: Infinity,
     ...extra,
   });
   return { clock, f, results, errors, poller };
@@ -253,4 +255,21 @@ test('a throwing callback is logged and polling goes on', async (t) => {
   await flush();
   assert.equal(logged[0].message, 'render bug');
   assert.deepEqual(clock.pending(), [8000]);
+});
+
+test('a request that never answers times out as an error and the chain goes on', async () => {
+  const { clock, f, errors, poller } = setup({ timeoutMs: 20_000 });
+  poller.start();
+  assert.deepEqual(clock.pending(), [20_000]); // only the timeout
+  await clock.advance(20_000);
+  assert.equal(errors.length, 1);
+  assert.ok(errors[0].e instanceof PollTimeoutError);
+  assert.deepEqual(clock.pending(), [8000]);
+  poller.pollNow(); // no longer blocked by the hung request
+  assert.equal(f.calls.length, 2);
+  f.calls[0].resolve('very late'); // the hung reply, if it ever comes, is dropped
+  await flush();
+  f.calls[1].resolve('fresh');
+  await flush();
+  assert.equal(errors.length, 1);
 });

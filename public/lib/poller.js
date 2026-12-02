@@ -6,6 +6,15 @@
 export const POLL_INTERVAL_MS = 8000;
 // Waits after 1, 2 and 3+ errors in a row. Reset by the next success.
 export const ERROR_BACKOFF_MS = [8000, 16000, 30000];
+// A request with no answer by then counts as an error, so a dead connection can't stall the chain.
+export const REQUEST_TIMEOUT_MS = 20000;
+
+export class PollTimeoutError extends Error {
+  constructor() {
+    super('poll timed out');
+    this.name = 'PollTimeoutError';
+  }
+}
 
 /**
  * The wait before the next poll after `failures` errors in a row (0 = the last poll worked).
@@ -32,6 +41,7 @@ export function nextDelay(failures, intervalMs = POLL_INTERVAL_MS, backoffMs = E
  * @property {(error: unknown, info: PollErrorInfo) => void} [onError]
  * @property {number} [intervalMs]
  * @property {number[]} [backoffMs]
+ * @property {number} [timeoutMs]
  * @property {() => number} [now]
  * @property {(fn: () => void, ms: number) => any} [setTimer]
  * @property {(id: any) => void} [clearTimer]
@@ -56,6 +66,7 @@ export function createPoller({
   onError = () => {},
   intervalMs = POLL_INTERVAL_MS,
   backoffMs = ERROR_BACKOFF_MS,
+  timeoutMs = REQUEST_TIMEOUT_MS,
   now = Date.now,
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = (id) => clearTimeout(id),
@@ -85,10 +96,16 @@ export function createPoller({
     inFlight = true;
     /** @type {{ ok: true, value: T } | { ok: false, error: unknown }} */
     let outcome;
+    let timeout = /** @type {any} */ (null);
     try {
-      outcome = { ok: true, value: await fetch() };
+      const expired = new Promise((_, reject) => {
+        timeout = setTimer(() => reject(new PollTimeoutError()), timeoutMs);
+      });
+      outcome = { ok: true, value: await Promise.race([fetch(), expired]) };
     } catch (error) {
       outcome = { ok: false, error };
+    } finally {
+      clearTimer(timeout);
     }
     if (mine !== seq) return; // stopped, or restarted with a new chain
     inFlight = false;
