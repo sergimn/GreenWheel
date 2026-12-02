@@ -1,0 +1,26 @@
+# Green Wheel
+
+Static frontend for the Taxi Ecològic booking API: plain ES modules in `public/`, served as they are, with no build step and no backend. Setup and scripts are in `README.md`.
+
+## Code layout
+
+- `public/app.js`: what each screen does, and the wiring to the page
+- `public/views.js`: switches between the login, booking, history and session screens
+- `public/map.js`: Leaflet drawing (route, live taxi, past trips)
+- `public/lib/api.js`: OAuth and requests to the taxi API, with token refresh
+- `public/lib/model.js`: the API's responses turned into clearly named objects, status and payment codes
+- `public/lib/booking.js`: the estimate and booking requests
+- `public/lib/storage.js`: `localStorage`, failing quietly when it is blocked
+- `public/lib/format.js`: formatting and parsing helpers
+- `public/lib/i18n.js`, `public/lib/strings.js`: UI texts. Only Catalan is written; other languages fall back to it. Static texts in `index.html` carry `data-i18n` keys and must match `strings.js` (a unit test checks this).
+
+Code in `public/lib/` has no DOM access. New logic that can live there should, with a unit test.
+
+## Conventions
+
+- UI texts: add a key to `public/lib/strings.js` (Catalan) and use `t('key')`. Static texts in `index.html` get `data-i18n="key"` and keep the Catalan text inline, and `tests/i18n.test.js` checks that the two match. Only put `data-i18n` on elements that hold plain text: it replaces the whole text.
+- API data: read new response fields in `public/lib/model.js` and give them clear names there. Use `STATUS`, `PAYMENT` and `FINAL_STATUSES` instead of bare codes.
+- Types: JSDoc in `public/`, checked by `npm run typecheck`. Globals from `<script>` tags (`L`, `window.GW_CONFIG`) are declared in `types/globals.d.ts`.
+- Tests: unit tests in `tests/` for `public/lib/`. The Playwright smoke tests in `e2e/` answer every outside request in `e2e/fixtures.js`, and fail if the taxi API gets a request they don't mock, so nothing reaches the real service.
+- Leaflet is pinned three times: the unpkg URL and SRI hash in `index.html`, and the `leaflet` devDependency the smoke tests serve. Update all three together.
+- Before pushing: `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:e2e`.
