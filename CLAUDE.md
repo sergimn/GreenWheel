@@ -21,6 +21,7 @@ Code in `public/lib/` has no DOM access. New logic that can live there should, w
 - UI texts: add a key to `public/lib/strings.js` (Catalan) and use `t('key')`. Static texts in `index.html` get `data-i18n="key"` and keep the Catalan text inline, and `tests/i18n.test.js` checks that the two match. Only put `data-i18n` on elements that hold plain text: it replaces the whole text.
 - API data: read new response fields in `public/lib/model.js` and give them clear names there. Use `STATUS`, `PAYMENT` and `FINAL_STATUSES` instead of bare codes.
 - Types: JSDoc in `public/`, checked by `npm run typecheck`. Globals from `<script>` tags (`L`, `window.GW_CONFIG`) are declared in `types/globals.d.ts`.
-- Tests: unit tests in `tests/` for `public/lib/`. The Playwright smoke tests in `e2e/` answer every outside request in `e2e/fixtures.js`, and fail if the taxi API gets a request they don't mock, so nothing reaches the real service.
+- Tests: unit tests in `tests/` for `public/lib/`. The Playwright smoke tests in `e2e/` answer every outside request in `e2e/fixtures.js`, and fail if the taxi API gets a request they don't mock, so nothing reaches the real service. GET `/booking/user/{id}/active` answers `[]` unless a test sets `test.use({ activeBookings: [...] })`.
+- No personal data in tests or fixtures: the recorded API responses in the project files hold a real name, phone, home address, ids and plates. Copy their shape, invent the values.
 - Leaflet is pinned three times: the unpkg URL and SRI hash in `index.html`, and the `leaflet` devDependency the smoke tests serve. Update all three together.
 - Before pushing: `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:e2e`.
