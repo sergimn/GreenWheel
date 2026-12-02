@@ -75,6 +75,7 @@ export const MESSAGES = {
     'booking.createFailed': "No s'ha pogut crear la reserva: {error}",
     'booking.status': 'Estat: {status}',
     'booking.statusFailed': "No s'ha pogut consultar l'estat: {error}",
+    'booking.updatedAgo': 'Actualitzat fa {age}',
     'booking.notFound': "No s'ha trobat la reserva en curs.",
     'booking.confirmCancel': 'Vols cancel·lar aquesta reserva?',
     'booking.cancelled': 'Reserva cancel·lada.',

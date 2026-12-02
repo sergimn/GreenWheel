@@ -9,6 +9,7 @@ import { buildBookingRequest, buildEstimateQuery } from './lib/booking.js';
 import {
   escapeHtml,
   exportableSession,
+  formatAge,
   formatDate,
   formatDistance,
   formatPrice,
@@ -23,6 +24,7 @@ import {
 } from './lib/format.js';
 import { getLocale, paymentLabel, setLocale as setI18nLocale, statusLabel, t, translatePage } from './lib/i18n.js';
 import { isFinalStatus, normalizeBooking, normalizeEstimate, normalizeHistory, pickText } from './lib/model.js';
+import { createPoller } from './lib/poller.js';
 import { KEYS, readItem, readJson, removeItem, writeItem, writeJson } from './lib/storage.js';
 import { addOsmTiles, BARCELONA, clearTracking, drawRoute, drawTracking, drawTripMap, noTracking } from './map.js';
 import { setSignedIn, showView } from './views.js';
@@ -35,7 +37,6 @@ import { setSignedIn, showView } from './views.js';
 
 const CFG = window.GW_CONFIG || {};
 const CLIENT_ID = CFG.clientId || 'app';
-const POLL_INTERVAL_MS = 8000;
 
 const state = {
   /** @type {Session | null} */
@@ -54,8 +55,8 @@ const state = {
   selectedService: null,
   /** @type {string | number | null} */
   bookingId: null,
-  /** @type {ReturnType<typeof setInterval> | null} */
-  pollTimer: null,
+  /** @type {import('./lib/poller.js').Poller | null} follows the active booking */
+  poller: null,
   /** @type {{ prefix: string, phone: string } | null} */
   smsIdentity: null,
   /** @type {any} the Leaflet map of the booking screen */
@@ -634,19 +635,35 @@ async function createBooking() {
   }
 }
 
+// Shows one poll's reply: the status line and the taxi on the map. Ends the trip at a final status.
+/** @param {import('./lib/model.js').Booking} b */
+function applyBooking(b) {
+  $('#booking-status').textContent =
+    t('booking.status', { status: statusLabel(b.status) }) + (b.vehicle ? ` — ${b.vehicle}` : '');
+  state.tracking = drawTracking(state.map, state.tracking, b.tracking);
+  if (isFinalStatus(b.status)) endTrip();
+}
+
+// How fresh the shown status is. Empty while polls work; after an error the last good status stays.
+/** @param {string} text */
+function showFreshness(text) {
+  const el = $('#booking-freshness');
+  el.textContent = text;
+  el.classList.toggle('hidden', !text);
+}
+
 function startPolling() {
   stopPolling();
-  const tick = async () => {
-    const id = state.bookingId;
-    if (!id) return;
-    try {
-      const b = normalizeBooking(await api.request(`/booking/${encodeURIComponent(id)}`));
+  const id = state.bookingId;
+  if (!id) return;
+  const poller = createPoller({
+    fetch: async () => normalizeBooking(await api.request(`/booking/${encodeURIComponent(id)}`)),
+    onResult: (b) => {
       if (state.bookingId !== id) return; // the trip ended or changed while waiting
-      $('#booking-status').textContent =
-        t('booking.status', { status: statusLabel(b.status) }) + (b.vehicle ? ` — ${b.vehicle}` : '');
-      state.tracking = drawTracking(state.map, state.tracking, b.tracking);
-      if (isFinalStatus(b.status)) endTrip();
-    } catch (err) {
+      showFreshness('');
+      applyBooking(b);
+    },
+    onError: (err, { lastSuccessAt }) => {
       if (state.bookingId !== id) return;
       const status = /** @type {any} */ (err).status;
       if (status === 403 || status === 404) {
@@ -655,16 +672,27 @@ function startPolling() {
         endTrip();
         return;
       }
-      $('#booking-status').textContent = t('booking.statusFailed', { error: errorText(err) });
-    }
-  };
-  tick();
-  state.pollTimer = setInterval(tick, POLL_INTERVAL_MS);
+      showFreshness(
+        lastSuccessAt == null
+          ? t('booking.statusFailed', { error: errorText(err) })
+          : t('booking.updatedAgo', { age: formatAge(Date.now() - lastSuccessAt) }),
+      );
+    },
+  });
+  state.poller = poller;
+  poller.start();
 }
 
 function stopPolling() {
-  if (state.pollTimer) clearInterval(state.pollTimer);
-  state.pollTimer = null;
+  state.poller?.stop();
+  state.poller = null;
+  showFreshness('');
+}
+
+// A tab coming back, a page restored from the back/forward cache or a network that returns may
+// have missed changes: ask at once instead of waiting for the next poll.
+function pollIfVisible() {
+  if (document.visibilityState === 'visible') state.poller?.pollNow();
 }
 
 async function cancelBooking() {
@@ -895,6 +923,9 @@ function init() {
   $('#estimate-btn').addEventListener('click', getEstimate);
   $('#book-btn').addEventListener('click', createBooking);
   $('#cancel-btn').addEventListener('click', cancelBooking);
+  document.addEventListener('visibilitychange', pollIfVisible);
+  window.addEventListener('pageshow', (e) => e.persisted && pollIfVisible());
+  window.addEventListener('online', pollIfVisible);
 
   const saved = readJson(KEYS.session);
   if (saved?.access_token) {

@@ -6,6 +6,7 @@ import {
   mergeSearchHits,
   escapeHtml,
   exportableSession,
+  formatAge,
   formatDistance,
   formatPrice,
   hasPlannedRoute,
@@ -144,4 +145,12 @@ test('parseActiveBooking: reads the new format and ids from older versions', () 
   assert.deepEqual(parseActiveBooking('{"id":99}'), { id: '99', userId: null });
   assert.deepEqual(parseActiveBooking('12345'), { id: '12345', userId: null });
   assert.deepEqual(parseActiveBooking('abc'), { id: 'abc', userId: null });
+});
+
+test('formatAge: seconds under a minute, then whole minutes', () => {
+  assert.equal(formatAge(12_400), '12 s');
+  assert.equal(formatAge(59_400), '59 s');
+  assert.equal(formatAge(60_000), '1 min');
+  assert.equal(formatAge(150_000), '2 min');
+  assert.equal(formatAge(-500), '0 s');
 });

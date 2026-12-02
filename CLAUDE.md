@@ -10,6 +10,7 @@ Static frontend for the Taxi Ecològic booking API: plain ES modules in `public/
 - `public/lib/api.js`: OAuth and requests to the taxi API, with token refresh
 - `public/lib/model.js`: the API's responses turned into clearly named objects, status and payment codes
 - `public/lib/booking.js`: the estimate and booking requests
+- `public/lib/poller.js`: polling on chained timeouts, with late replies dropped and backoff on errors
 - `public/lib/storage.js`: `localStorage`, failing quietly when it is blocked
 - `public/lib/format.js`: formatting and parsing helpers
 - `public/lib/i18n.js`, `public/lib/strings.js`: UI texts. Only Catalan is written; other languages fall back to it. Static texts in `index.html` carry `data-i18n` keys and must match `strings.js` (a unit test checks this).

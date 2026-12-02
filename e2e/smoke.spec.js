@@ -63,3 +63,35 @@ test('signed in: the history lists past trips and shows their details', async ({
   await expect(detail).toContainText('PagamentEfectiu');
   await expect(page.locator('#trip-map .leaflet-overlay-pane path')).toHaveCount(4); // 2 lines, start and end;
 });
+
+test('signed in: a failed poll keeps the last status and says how old it is', async ({ page, pageErrors }) => {
+  await page.clock.install();
+  await signIn(page);
+  await page.addInitScript(() => {
+    localStorage.setItem('gw-active-booking', JSON.stringify({ id: '902', userId: 42 }));
+  });
+  let calls = 0;
+  await page.route('**/api/booking/902', (route) => {
+    calls += 1;
+    if (calls === 1) return route.fulfill({ json: { id: 902, estat: 2, marca: 'Toyota', matricula: '1234ABC' } });
+    return route.fulfill({ status: 503, json: { error: 'down' } });
+  });
+  await page.goto('/');
+  await expect(page.locator('#booking-status')).toHaveText('Estat: En camí — Toyota · 1234ABC');
+  await expect(page.locator('#booking-freshness')).toBeHidden();
+
+  await page.clock.runFor(8000);
+  await expect.poll(() => calls).toBe(2);
+  await expect(page.locator('#booking-status')).toHaveText('Estat: En camí — Toyota · 1234ABC');
+  await expect(page.locator('#booking-freshness')).toHaveText('Actualitzat fa 8 s');
+
+  // The second error waits 16 s, not 8.
+  await page.clock.runFor(8000);
+  expect(calls).toBe(2);
+  await page.clock.runFor(8000);
+  await expect.poll(() => calls).toBe(3);
+  await expect(page.locator('#booking-freshness')).toHaveText('Actualitzat fa 24 s');
+
+  // The browser logs each 503 as a console error; those are expected here.
+  pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((e) => !e.includes('503')));
+});
