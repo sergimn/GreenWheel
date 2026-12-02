@@ -22,18 +22,33 @@ export function buildEstimateQuery(origin, destination, now) {
   };
 }
 
+// What a booking with no destination sends in place of the destination, its route and its price:
+// the passenger tells the driver where to go. Whether the API accepts this shape has not been checked
+// against the real service yet. This is the one place to change it.
+export const NO_DESTINATION = Object.freeze({
+  arrivalX: null,
+  arrivalY: null,
+  arrivalAddress: null,
+  recorregut: null,
+  distance: null,
+  time: null,
+  price: null,
+  priceEstimateMin: null,
+  priceEstimateMax: null,
+});
+
 /**
  * Body for POST /booking.
  * @param {object} p
  * @param {number | string} p.userId
  * @param {Point} p.origin
- * @param {Point} p.destination
+ * @param {Point | null} p.destination  null: no destination, see NO_DESTINATION
  * @param {Service} p.service  the option the passenger chose
  * @param {RouteInfo} p.route  the route from the same estimate
  * @param {Date} p.now
  */
 export function buildBookingRequest({ userId, origin, destination, service, route, now }) {
-  return {
+  const body = {
     responseVersion: 1,
     requestHash: `${userId}${service.id}${now.getTime()}`,
     userId,
@@ -41,9 +56,9 @@ export function buildBookingRequest({ userId, origin, destination, service, rout
     departureX: origin.x,
     departureY: origin.y,
     departureAddress: origin.address,
-    arrivalX: destination.x,
-    arrivalY: destination.y,
-    arrivalAddress: destination.address,
+    arrivalX: destination?.x,
+    arrivalY: destination?.y,
+    arrivalAddress: destination?.address,
     inmediate: true,
     type: +service.id,
     comments: '',
@@ -62,4 +77,5 @@ export function buildBookingRequest({ userId, origin, destination, service, rout
     passatgeTelf: null,
     fixat: false,
   };
+  return destination ? body : { ...body, ...NO_DESTINATION };
 }

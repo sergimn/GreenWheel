@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBookingRequest, buildEstimateQuery } from '../public/lib/booking.js';
+import { buildBookingRequest, buildEstimateQuery, NO_DESTINATION } from '../public/lib/booking.js';
 
 const origin = { x: '2.14', y: '41.38', address: 'Estació de Sants' };
 const destination = { x: '2.19', y: '41.40', address: 'Plaça de les Glòries' };
@@ -91,4 +91,57 @@ test('buildBookingRequest: a fixed price sends the price and no range', () => {
   assert.equal(body.priceEstimateMin, undefined);
   // Fields the API left out are left out of the JSON too.
   assert.equal('recorregut' in JSON.parse(JSON.stringify(body)), false);
+});
+
+test('buildBookingRequest: with no destination, no arrival point, route or price is sent', () => {
+  const body = buildBookingRequest({
+    userId: 42,
+    origin,
+    destination: null,
+    service: {
+      id: 1,
+      key: 'abc',
+      title: null,
+      people: 4,
+      luggage: 2,
+      closedPrice: true,
+      price: 20,
+      priceRange: [11.65, 14.55],
+    },
+    route: { wkt: 'LINESTRING(2.14 41.38, 2.19 41.40)', distance: '3.951', time: 600 },
+    now,
+  });
+  for (const [field, value] of Object.entries(NO_DESTINATION)) assert.equal(body[field], value, field);
+  assert.deepEqual(
+    {
+      arrivalX: body.arrivalX,
+      arrivalY: body.arrivalY,
+      arrivalAddress: body.arrivalAddress,
+      recorregut: body.recorregut,
+      distance: body.distance,
+      time: body.time,
+      price: body.price,
+      priceEstimateMin: body.priceEstimateMin,
+      priceEstimateMax: body.priceEstimateMax,
+    },
+    {
+      arrivalX: null,
+      arrivalY: null,
+      arrivalAddress: null,
+      recorregut: null,
+      distance: null,
+      time: null,
+      price: null,
+      priceEstimateMin: null,
+      priceEstimateMax: null,
+    },
+  );
+  // The rest is the same booking: the pickup, the service and how it is paid.
+  assert.equal(body.departureAddress, 'Estació de Sants');
+  assert.equal(body.departureX, '2.14');
+  assert.equal(body.type, 1);
+  assert.equal(body.key, 'abc');
+  assert.equal(body.paymentMethod, 0);
+  // The nulls are sent, not left out.
+  assert.equal(JSON.parse(JSON.stringify(body)).arrivalAddress, null);
 });

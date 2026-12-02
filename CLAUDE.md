@@ -9,7 +9,8 @@ Static frontend for the Taxi Ecològic booking API: plain ES modules in `public/
 - `public/map.js`: Leaflet drawing (route, live taxi, past trips)
 - `public/lib/api.js`: OAuth and requests to the taxi API, with token refresh
 - `public/lib/model.js`: the API's responses turned into clearly named objects, status and payment codes
-- `public/lib/booking.js`: the estimate and booking requests
+- `public/lib/booking.js`: the estimate and booking requests. `NO_DESTINATION` is what a booking with no destination sends. Whether the real API accepts it is unverified: it is tried by hand, never from tests or by an agent, and changed there
+- `public/lib/confirm.js`: the popup Reserva opens before booking: short address labels suggested from Nominatim's names (only the texts sent change, never the map points), the no-destination choice, and the service summary
 - `public/lib/poller.js`: polling on chained timeouts, with late replies dropped and backoff on errors
 - `public/lib/trip.js`: a live booking as the passenger sees it: phases (searching, approaching, at the door…), the stepper and the headline
 - `public/lib/alerts.js`: which phase changes alert, the page title per phase, the Avisos button's state. Alerts are opt-in only: the permission prompt appears only when the Avisos button is pressed, never on load or at Reserva

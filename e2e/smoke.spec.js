@@ -574,6 +574,13 @@ async function chooseTrip(page) {
   await page.locator('[data-results="destination"] button', { hasText: 'Glòries' }).click();
 }
 
+/** Presses Confirma i reserva in the popup that Reserva and Torna-ho a provar open. */
+async function confirmBooking(page) {
+  const popup = page.getByRole('dialog', { name: 'Confirma la reserva' });
+  await popup.getByRole('button', { name: 'Confirma i reserva' }).click();
+  await expect(popup).toBeHidden();
+}
+
 test.describe('a taxi booked by phone', () => {
   test.use({ activeBookings: [activeEntry(API.phoneBooking)] });
 
@@ -635,6 +642,7 @@ test.describe('a taxi booked by phone', () => {
     await chooseTrip(page);
     await page.locator('.service').click();
     await page.getByRole('button', { name: 'Reserva', exact: true }).click();
+    await confirmBooking(page);
     await expect(page.locator('#booking-error')).toHaveText(
       "Ja tens un taxi en curs. Segueix-lo o cancel·la'l abans de demanar-ne un altre.",
     );
@@ -705,6 +713,7 @@ test('booking: the search timer runs, and a search with no taxi offers to book a
   await page.locator('[data-results="destination"] button', { hasText: 'Glòries' }).click();
   await page.locator('.service').click();
   await page.getByRole('button', { name: 'Reserva', exact: true }).click();
+  await confirmBooking(page);
 
   const wait = page.locator('#trip-wait');
   await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
@@ -727,7 +736,7 @@ test('booking: the search timer runs, and a search with no taxi offers to book a
   await expect(noTaxi).toHaveText('La reserva 7001 es va cancel·lar després de 3:25 de cerca. Import: 0 €.');
   await expect(wait).toBeHidden();
 
-  // The same trip, newly priced, with the same service chosen: one tap books it again.
+  // The same trip, newly priced, with the same service chosen: the popup, then Confirma, book it again.
   await expect(page.locator('.service.selected')).toContainText('Taxi Eco');
   await expect(page).toHaveTitle('Cap taxi · Green Wheel');
   const retry = page.getByRole('button', { name: 'Torna-ho a provar' });
@@ -737,6 +746,7 @@ test('booking: the search timer runs, and a search with no taxi offers to book a
   await expect(retry).toBeVisible();
   Object.assign(booking, { estat: 1, dataCancelacio: null });
   await retry.click();
+  await confirmBooking(page);
   await expect(noTaxi).toBeHidden();
   await expect(wait).toBeVisible();
   expect(posts).toHaveLength(2);
@@ -808,6 +818,7 @@ test('booking: following another booking after a no-taxi clears that result and 
   await chooseTrip(page);
   await page.locator('.service').click();
   await page.getByRole('button', { name: 'Reserva', exact: true }).click();
+  await confirmBooking(page);
   await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
 
   mine.estat = 6;
@@ -841,4 +852,209 @@ test('live booking: a cancel sent from another tab is not shown as no taxi here'
   await page.clock.runFor(8000);
   await expect(page.locator('#booking-status')).toHaveText('Reserva cancel·lada.');
   await expect(page.locator('#no-taxi')).toBeHidden();
+});
+
+// Nominatim's long names for two public places, as its search answers them.
+const LONG_NAMES = {
+  sants: {
+    place_id: 11,
+    osm_type: 'node',
+    osm_id: 11,
+    lat: '41.3790',
+    lon: '2.1404',
+    display_name:
+      'Estació de Sants, Plaça dels Països Catalans, la Bordeta, Sants-Montjuïc, Barcelona, Barcelonès, Barcelona, Catalunya, 08014, Espanya',
+  },
+  glories: {
+    place_id: 12,
+    osm_type: 'node',
+    osm_id: 12,
+    lat: '41.4036',
+    lon: '2.1870',
+    display_name:
+      '34, Plaça de les Glòries Catalanes, el Parc i la Llacuna del Poblenou, Sant Martí, Barcelona, Barcelonès, Barcelona, Catalunya, 08018, Espanya',
+  },
+};
+
+/** Answers POST /booking with booking `id` and keeps each body it was sent. */
+async function recordBookings(page, id) {
+  const posts = [];
+  await page.route('**/api/booking', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({ json: { serviceId: id, payment3ds2: false } });
+  });
+  return posts;
+}
+
+test('booking: the popup shows what will be booked and sends the short address texts', async ({ page }) => {
+  await page.clock.install();
+  await signIn(page);
+  await page.route(
+    (url) => url.host === 'nominatim.openstreetmap.org' && url.pathname === '/search',
+    (route) => {
+      const q = new URL(route.request().url()).searchParams.get('q') || '';
+      return route.fulfill({ json: [q.includes('Sants') ? LONG_NAMES.sants : LONG_NAMES.glories] });
+    },
+  );
+  const posts = await recordBookings(page, 7010);
+  await page.route('**/api/booking/7010', (route) => route.fulfill({ json: { id: 7010, estat: 1 } }));
+  await page.goto('/');
+  await chooseTrip(page);
+  await page.locator('.service').click();
+  const book = page.getByRole('button', { name: 'Reserva', exact: true });
+  await book.click();
+
+  const popup = page.getByRole('dialog', { name: 'Confirma la reserva' });
+  await expect(popup).toBeVisible();
+  await expect(popup).toContainText('Taxi Eco');
+  await expect(popup).toContainText('11.65 – 14.55 €');
+  await expect(popup).toContainText('4 persones · 2 maletes · 3,95 km · En efectiu al taxista');
+  const originLabel = popup.getByRole('textbox', { name: 'Origen' });
+  const destinationLabel = popup.getByRole('textbox', { name: 'Destinació' });
+  await expect(originLabel).toHaveValue('Estació de Sants');
+  await expect(destinationLabel).toHaveValue('Plaça de les Glòries Catalanes, 34');
+  await expect(popup).toContainText(`Punt del mapa: ${LONG_NAMES.sants.display_name}`);
+  // It opens on Tornar, so a second tap or Enter doesn't book. Restaura shows only once a label changes.
+  const back = popup.getByRole('button', { name: 'Tornar' });
+  await expect(back).toBeFocused();
+  await expect(popup.getByRole('button', { name: /^Restaura/ })).toHaveCount(0);
+
+  // Enter in a label doesn't book, and Tornar closes the popup without booking.
+  await originLabel.fill('Estació de Sants, entrada principal');
+  await originLabel.press('Enter');
+  await expect(popup).toBeVisible();
+  await back.click();
+  await expect(popup).toBeHidden();
+
+  // The label typed stays for the same point. Restaura brings back the suggestion.
+  await book.click();
+  await expect(originLabel).toHaveValue('Estació de Sants, entrada principal');
+  await popup.getByRole('button', { name: "Restaura el nom suggerit per a l'origen" }).click();
+  await expect(originLabel).toHaveValue('Estació de Sants');
+  await expect(originLabel).toBeFocused();
+  await originLabel.fill('Estació de Sants, entrada principal');
+
+  // Esc closes it, and so does a click on the dimmed page beside it.
+  await page.keyboard.press('Escape');
+  await expect(popup).toBeHidden();
+  await book.click();
+  await page.mouse.click(5, 300);
+  await expect(popup).toBeHidden();
+  expect(posts).toHaveLength(0);
+
+  // An emptied label is kept as such: it sends the full name. Restaura brings back the suggestion.
+  await book.click();
+  await destinationLabel.fill('');
+  await back.click();
+  await book.click();
+  await expect(destinationLabel).toHaveValue('');
+  await expect(destinationLabel).toHaveAttribute('placeholder', LONG_NAMES.glories.display_name);
+  await popup.getByRole('button', { name: 'Restaura el nom suggerit per a la destinació' }).click();
+  await expect(destinationLabel).toHaveValue('Plaça de les Glòries Catalanes, 34');
+  await confirmBooking(page);
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+  expect(posts).toHaveLength(1);
+  // The points as chosen on the map; only the texts the driver reads are the short ones.
+  expect(posts[0]).toMatchObject({
+    departureX: '2.1404',
+    departureY: '41.379',
+    departureAddress: 'Estació de Sants, entrada principal',
+    arrivalX: '2.187',
+    arrivalY: '41.4036',
+    arrivalAddress: 'Plaça de les Glòries Catalanes, 34',
+    recorregut: API.estimate.info.wkt,
+    priceEstimateMin: 11.65,
+  });
+});
+
+test('booking: with no destination none is sent, and Torna-ho a provar keeps the choice', async ({ page }) => {
+  const start = new Date('2026-12-02T16:00:00Z');
+  await page.clock.install({ time: start });
+  await signIn(page);
+  // Invented booking, in the shape the API uses for one with no destination.
+  const booking = {
+    id: 7011,
+    estat: 1,
+    dataCreacio: start.toISOString(),
+    import: 0,
+    dataAssignacio: null,
+    origenAddress: 'Estació de Sants',
+    origenX: '2.1404',
+    origenY: '41.379',
+    destiAddress: 'Destino no facilitado',
+  };
+  const posts = await recordBookings(page, booking.id);
+  await page.route(`**/api/booking/${booking.id}`, (route) => route.fulfill({ json: booking }));
+  await page.goto('/');
+  await chooseTrip(page);
+  await page.locator('.service').click();
+  await page.getByRole('button', { name: 'Reserva', exact: true }).click();
+
+  const popup = page.getByRole('dialog', { name: 'Confirma la reserva' });
+  const none = popup.getByRole('checkbox', { name: 'Sense destinació: la diré al taxista' });
+  // Enter on the box doesn't send the form (browsers do that by default), nor does it book.
+  await none.focus();
+  await none.press('Enter');
+  await expect(popup).toBeVisible();
+  await expect(none).not.toBeChecked();
+  const note = popup.getByText('Cap. La diràs al taxista quan pugis. El preu el marcarà el taxímetre.');
+  await expect(note).toBeHidden();
+  await none.check();
+  await expect(popup.getByRole('textbox', { name: 'Destinació' })).toBeHidden();
+  await expect(note).toBeVisible();
+  await expect(popup).toContainText('Al taxímetre');
+  await expect(popup).not.toContainText('3,95 km');
+  await popup.getByRole('button', { name: 'Reserva sense destinació' }).click();
+  await expect(popup).toBeHidden();
+
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+  await expect(page.locator('#current-trip')).toContainText('Estació de Sants → sense destinació');
+  expect(posts).toHaveLength(1);
+  expect(posts[0]).toMatchObject({
+    departureX: '2.1404',
+    departureY: '41.379',
+    departureAddress: 'Estació de Sants',
+    arrivalX: null,
+    arrivalY: null,
+    arrivalAddress: null,
+    recorregut: null,
+    distance: null,
+    time: null,
+    price: null,
+    priceEstimateMin: null,
+    priceEstimateMax: null,
+  });
+
+  // No taxi was found. The trip on the form still has its rough destination, so it is priced again,
+  // and Torna-ho a provar opens the popup with no destination still ticked.
+  Object.assign(booking, { estat: 6, dataCancelacio: new Date(+start + 200_000).toISOString() });
+  await page.clock.runFor(8_000);
+  const retry = page.getByRole('button', { name: 'Torna-ho a provar' });
+  await expect(retry).toBeEnabled();
+  Object.assign(booking, { estat: 1, dataCancelacio: null });
+  await retry.click();
+  await expect(none).toBeChecked();
+  await popup.getByRole('button', { name: 'Reserva sense destinació' }).click();
+  await expect(page.locator('#trip-wait')).toBeVisible();
+  expect(posts).toHaveLength(2);
+  expect(posts[1]).toMatchObject({ arrivalX: null, arrivalAddress: null, price: null, type: posts[0].type });
+});
+
+test.describe('on a short screen', () => {
+  test.use({ viewport: { width: 375, height: 560 } });
+
+  test('booking: the popup opens at its top, with the title and price in view', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/');
+    await chooseTrip(page);
+    await page.locator('.service').click();
+    await page.getByRole('button', { name: 'Reserva', exact: true }).click();
+    const popup = page.getByRole('dialog', { name: 'Confirma la reserva' });
+    await expect(popup.getByRole('button', { name: 'Tornar' })).toBeFocused();
+    await expect(popup.getByRole('heading', { name: 'Confirma la reserva' })).toBeInViewport();
+    await expect(popup.getByText('11.65 – 14.55 €')).toBeInViewport();
+    // Taller than the screen: it scrolls, and Confirma is further down.
+    expect(await popup.evaluate((d) => d.scrollHeight > d.clientHeight)).toBe(true);
+  });
 });

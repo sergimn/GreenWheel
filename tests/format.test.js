@@ -61,6 +61,10 @@ test('parseLineString: empty or missing input gives no points', () => {
 
 test('hasPlannedRoute: false when the passenger gave no destination', () => {
   assert.equal(hasPlannedRoute({ destiAddress: 'Destino no facilitado' }), false);
+  // A booking sent with no destination may come back with none at all.
+  assert.equal(hasPlannedRoute({ destiAddress: null }), false);
+  assert.equal(hasPlannedRoute({ destiAddress: '  ' }), false);
+  assert.equal(hasPlannedRoute({}), false);
 });
 
 test('hasPlannedRoute: true for a real destination address', () => {

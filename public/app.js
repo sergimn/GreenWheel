@@ -7,6 +7,15 @@
 import { createApi, pickTokens } from './lib/api.js';
 import { buildBookingRequest, buildEstimateQuery } from './lib/booking.js';
 import {
+  bookedPoints,
+  cleanLabel,
+  confirmSummary,
+  labelFor,
+  rememberLabel,
+  suggestLabel,
+  tripKey,
+} from './lib/confirm.js';
+import {
   escapeHtml,
   exportableSession,
   formatDate,
@@ -80,6 +89,7 @@ import { setSignedIn, showView } from './views.js';
 /** @typedef {import('./lib/model.js').RouteInfo} RouteInfo */
 /** @typedef {import('./lib/model.js').Booking} Booking */
 /** @typedef {'origin' | 'destination'} PointKind */
+/** @typedef {import('./lib/confirm.js').SavedLabel} SavedLabel */
 
 const CFG = window.GW_CONFIG || {};
 const CLIENT_ID = CFG.clientId || 'app';
@@ -161,6 +171,12 @@ const state = {
   searchTimers: {},
   /** @type {string | number | null} the finished booking the summary shows */
   summaryBookingId: null,
+  /**
+   * The popup Reserva opens: the points it shows, the labels typed for points (kept while the points stay),
+   * and the trip the passenger chose to send with no destination.
+   * @type {{ points: { origin: Point, destination: Point } | null, origin: SavedLabel | null, destination: SavedLabel | null, noDestinationTrip: string | null }}
+   */
+  confirm: { points: null, origin: null, destination: null, noDestinationTrip: null },
 };
 
 // True while a booking is being sent or is active: the trip can't be changed then.
@@ -262,6 +278,7 @@ async function onPasswordLogin(e) {
 function logout() {
   leaveTrip(); // the stored booking stays, so the same user picks it up again after signing in
   stopActiveChecks();
+  forgetConfirmChoices();
   state.session = null;
   removeItem(KEYS.session);
   showAlertsNote('');
@@ -390,8 +407,10 @@ function clearPoint(kind) {
   refreshEstimateButton();
 }
 
-// Drops the prices, the chosen service and the route, so nothing can be booked for old points.
+// Drops the prices, the chosen service and the route, so nothing can be booked for old points. The
+// popup before booking shows them, so it closes too.
 function resetQuote() {
+  closeConfirm();
   state.estimateSeq++;
   state.quote = null;
   state.services = [];
@@ -1017,26 +1036,156 @@ function selectService(s, el) {
   book.disabled = false;
 }
 
-async function createBooking() {
-  if (!state.selectedService || tripBusy() || !state.session) return;
-  setError('booking-error', '');
+// The trip as it was priced, or null, with the reason on screen, when it can't be booked as it is.
+/** @returns {{ origin: Point, destination: Point } | null} */
+function pricedTrip() {
   const { origin, destination } = state;
   if (!origin || !destination || !quoteMatches(state.quote, origin, destination)) {
     resetQuote();
     refreshEstimateButton();
+    setError('booking-error', t('booking.addressesChanged'));
+    return null;
+  }
+  if (origin.addressPending || destination.addressPending) {
+    setError('booking-error', t('booking.addressPending'));
+    return null;
+  }
+  return { origin, destination };
+}
+
+// ---------- the popup before booking: a last look, short addresses, no destination ----------
+// Reserva (and Torna-ho a provar) open it, and only its Confirma sends the booking. The map points never
+// change here, only the address texts sent with them. What was typed and the no-destination box are
+// kept for the same points, so the popup shows them again, also when retrying after no taxi was found.
+
+/** @returns {HTMLDialogElement} */
+const confirmDialog = () => $('#confirm-dialog');
+
+function openConfirm() {
+  if (!state.selectedService || tripBusy() || !state.session) return;
+  setError('booking-error', '');
+  const trip = pricedTrip();
+  if (!trip) return;
+  const { origin, destination } = trip;
+  state.confirm.points = trip;
+  $('#confirm-origin').value = labelFor(origin, state.confirm.origin);
+  $('#confirm-destination').value = labelFor(destination, state.confirm.destination);
+  $('#confirm-no-destination').checked = state.confirm.noDestinationTrip === tripKey(origin, destination);
+  renderConfirm();
+  const dialog = confirmDialog();
+  dialog.showModal();
+  // The focus goes to Tornar, at the end, which scrolls a popup taller than the screen to its bottom.
+  // The top, with the service and price, is what to see first.
+  dialog.scrollTop = 0;
+}
+
+// The popup's texts that follow the no-destination box and what is typed.
+function renderConfirm() {
+  const trip = state.confirm.points;
+  const service = state.selectedService;
+  if (!trip || !service) return;
+  const noDestination = $('#confirm-no-destination').checked;
+  const summary = confirmSummary({ service, route: state.route, noDestination, locale: getLocale(), t });
+  $('#confirm-service').textContent = summary.name;
+  $('#confirm-price').textContent = summary.price;
+  $('#confirm-facts').textContent = summary.facts;
+  for (const kind of /** @type {PointKind[]} */ (['origin', 'destination'])) {
+    const point = trip[kind];
+    const input = $(`#confirm-${kind}`);
+    input.placeholder = point.address; // a blank label sends the full address
+    $(`#confirm-${kind}-point`).textContent = t('confirm.mapPoint', { address: point.address });
+    const suggested = cleanLabel(input.value) === suggestLabel(point.address);
+    $(`[data-restore="${kind}"]`).classList.toggle('hidden', suggested);
+  }
+  $('#confirm-destination-box').classList.toggle('hidden', noDestination);
+  $('#confirm-none-box').classList.toggle('hidden', !noDestination);
+  // Kept as its data-i18n key, like Reserva's label.
+  const submit = $('#confirm-submit');
+  submit.dataset.i18n = noDestination ? 'confirm.submitNoDestination' : 'confirm.submit';
+  submit.textContent = t(submit.dataset.i18n);
+}
+
+/** Restaura: back to the suggested label. Its button hides, so the field gets the focus. @param {PointKind} kind */
+function restoreLabel(kind) {
+  const point = state.confirm.points?.[kind];
+  if (!point) return;
+  const input = $(`#confirm-${kind}`);
+  input.value = suggestLabel(point.address);
+  renderConfirm();
+  input.focus();
+}
+
+/** @param {SubmitEvent} e */
+function onConfirmSubmit(e) {
+  e.preventDefault();
+  const shown = state.confirm.points;
+  if (!shown || !confirmDialog().open) return;
+  const booked = bookedPoints({
+    ...shown,
+    originLabel: $('#confirm-origin').value,
+    destinationLabel: $('#confirm-destination').value,
+    noDestination: $('#confirm-no-destination').checked,
+  });
+  closeConfirm();
+  createBooking(shown, booked);
+}
+
+function closeConfirm() {
+  const dialog = confirmDialog();
+  if (dialog.open) dialog.close();
+}
+
+// However the popup closes (Confirma, Tornar, ×, Esc, a click beside it, or new points), what was typed
+// and the no-destination box stay for the points it showed.
+function keepConfirmChoices() {
+  const trip = state.confirm.points;
+  if (!trip) return;
+  state.confirm.points = null;
+  state.confirm.origin = rememberLabel(trip.origin, $('#confirm-origin').value);
+  state.confirm.destination = rememberLabel(trip.destination, $('#confirm-destination').value);
+  const none = $('#confirm-no-destination').checked;
+  state.confirm.noDestinationTrip = none ? tripKey(trip.origin, trip.destination) : null;
+}
+
+// Another account must not see the address texts this one typed.
+function forgetConfirmChoices() {
+  closeConfirm();
+  state.confirm = { points: null, origin: null, destination: null, noDestinationTrip: null };
+}
+
+// A press and release on the dimmed page around the popup closes it, as Tornar does. Both are checked,
+// so selecting a label's text and letting go outside the popup doesn't close it.
+let backdropPressed = false;
+/** @param {MouseEvent} e */
+function besideConfirm(e) {
+  const dialog = confirmDialog();
+  if (e.target !== dialog) return false;
+  const r = dialog.getBoundingClientRect();
+  return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+}
+
+/**
+ * Sends the booking the popup confirmed.
+ * @param {{ origin: Point, destination: Point }} shown  the points the popup showed
+ * @param {{ origin: Point, destination: Point | null }} booked  the same points with the popup's labels,
+ *   and no destination when the passenger will tell the driver
+ */
+async function createBooking(shown, booked) {
+  if (!state.selectedService || tripBusy() || !state.session) return;
+  setError('booking-error', '');
+  const trip = pricedTrip();
+  if (!trip) return;
+  if (trip.origin !== shown.origin || trip.destination !== shown.destination) {
     return setError('booking-error', t('booking.addressesChanged'));
   }
   const body = buildBookingRequest({
     userId: state.session.userId,
-    origin,
-    destination,
+    origin: booked.origin,
+    destination: booked.destination,
     service: state.selectedService,
     route: /** @type {RouteInfo} */ (state.route),
     now: new Date(),
   });
-  if (origin.addressPending || destination.addressPending) {
-    return setError('booking-error', t('booking.addressPending'));
-  }
   // Lock before sending, so the trip can't change and a second booking can't start meanwhile.
   const serviceId = state.selectedService.id;
   state.bookingInFlight = true;
@@ -1550,6 +1699,7 @@ async function importToken() {
   /** @type {Session} */
   const session = { ...exportableSession(parsed), token_type: parsed.token_type || 'bearer' };
   stopActiveChecks(); // the previous account's offers must not stay on screen
+  forgetConfirmChoices(); // nor the address texts it typed
   state.session = session;
   writeJson(KEYS.session, session);
   leaveTrip(); // the previous account's booking must not keep polling
@@ -1640,7 +1790,30 @@ function init() {
   });
   $('#locate-btn').addEventListener('click', useMyLocation);
   $('#estimate-btn').addEventListener('click', getEstimate);
-  $('#book-btn').addEventListener('click', createBooking);
+  $('#book-btn').addEventListener('click', openConfirm);
+  const dialog = confirmDialog();
+  $('#confirm-form').addEventListener('submit', onConfirmSubmit);
+  $('#confirm-back').addEventListener('click', closeConfirm);
+  $('#confirm-close').addEventListener('click', closeConfirm);
+  dialog.addEventListener('close', keepConfirmChoices);
+  dialog.addEventListener('pointerdown', (/** @type {PointerEvent} */ e) => (backdropPressed = besideConfirm(e)));
+  dialog.addEventListener('click', (/** @type {MouseEvent} */ e) => {
+    if (backdropPressed && besideConfirm(e)) closeConfirm();
+    backdropPressed = false;
+  });
+  $('#confirm-no-destination').addEventListener('change', renderConfirm);
+  // Enter in a field or on the box doesn't book: only Confirma does. Browsers send a form on Enter there,
+  // even on a checkbox, without ticking it. In a label, Enter closes the phone keyboard instead.
+  $('#confirm-form').addEventListener('keydown', (/** @type {KeyboardEvent} */ e) => {
+    const field = /** @type {HTMLInputElement} */ (e.target);
+    if (e.key !== 'Enter' || field.tagName !== 'INPUT') return;
+    e.preventDefault();
+    if (field.type === 'text') field.blur();
+  });
+  for (const kind of /** @type {PointKind[]} */ (['origin', 'destination'])) {
+    $(`#confirm-${kind}`).addEventListener('input', renderConfirm);
+    $(`[data-restore="${kind}"]`).addEventListener('click', () => restoreLabel(kind));
+  }
   $('#cancel-btn').addEventListener('click', cancelBooking);
   document.addEventListener('visibilitychange', pollIfVisible);
   window.addEventListener('pageshow', (e) => e.persisted && pollIfVisible());

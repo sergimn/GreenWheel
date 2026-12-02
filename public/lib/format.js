@@ -64,10 +64,12 @@ export function shortAddress(a) {
   return a.length > 45 ? `${a.slice(0, 42)}…` : a;
 }
 
-// The API says "Destino no facilitado" when the passenger gave no destination.
+// The API says "Destino no facilitado" when the passenger gave no destination. A booking sent with no
+// destination (see NO_DESTINATION in booking.js) may come back with none at all.
 /** @param {{ destiAddress?: string | null }} b a booking as the API sends it */
 export function hasPlannedRoute(b) {
-  return String(b.destiAddress || '').trim() !== 'Destino no facilitado';
+  const address = String(b.destiAddress || '').trim();
+  return address !== '' && address !== 'Destino no facilitado';
 }
 
 // Words that name only the city or the country, not a place in it.
