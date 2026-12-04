@@ -217,7 +217,7 @@ export const MESSAGES = {
     'history.detailFailed': "No s'han pogut carregar els detalls: {error}",
     'history.legendBoth': 'Línia verda: recorregut GPS real · discontínua: ruta prevista',
     'history.legendGps': 'Línia verda: recorregut GPS real',
-    'history.noGps': 'Aquesta reserva no té dades GPS.',
+    'history.legendPlanned': 'Línia discontínua: ruta prevista',
     'detail.id': 'Reserva',
     'detail.date': 'Data',
     'detail.status': 'Estat',

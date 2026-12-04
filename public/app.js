@@ -80,6 +80,7 @@ import {
   setTaxiStale,
   watchUserMoves,
 } from './map.js';
+import { tripLegendKey, tripLines } from './lib/history.js';
 import { tripSummary } from './lib/summary.js';
 import { appVersion } from './lib/version.js';
 import { setSignedIn, showView } from './views.js';
@@ -1605,6 +1606,8 @@ async function loadHistory() {
 /** @param {string | number} id */
 async function loadBookingDetail(id) {
   const box = $('#history-detail');
+  state.tripMap?.remove();
+  state.tripMap = null;
   box.textContent = t('history.loading');
   try {
     const b = normalizeBooking(await api.request(`/booking/${encodeURIComponent(id)}`));
@@ -1634,12 +1637,15 @@ async function loadBookingDetail(id) {
       ['detail.operatorNote', b.operatorNote || ''],
     ];
     const shown = rows.filter(([, v]) => v !== '' && v != null);
-    const legend = t(b.hasDestination ? 'history.legendBoth' : 'history.legendGps');
+    // Without GPS or a planned route there is nothing to draw, so the detail ends at the list.
+    const lines = tripLines(b);
+    const legendKey = tripLegendKey(lines);
     box.innerHTML =
       `<dl class="details">${shown.map(([k, v]) => `<dt>${escapeHtml(t(k))}</dt><dd>${escapeHtml(v)}</dd>`).join('')}</dl>` +
-      `<p class="hint trip-legend">${escapeHtml(legend)}</p>` +
-      '<div id="trip-map" class="trip-map"></div>';
-    state.tripMap = drawTripMap($('#trip-map'), state.tripMap, b);
+      (legendKey
+        ? `<p class="hint trip-legend">${escapeHtml(t(legendKey))}</p><div id="trip-map" class="trip-map"></div>`
+        : '');
+    if (legendKey) state.tripMap = drawTripMap($('#trip-map'), lines);
   } catch (err) {
     box.textContent = t('history.detailFailed', { error: errorText(err) });
   }

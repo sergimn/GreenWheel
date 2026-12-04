@@ -156,25 +156,15 @@ export function addCenterControl(map, onClick) {
 
 /**
  * Draws the real GPS trail of a finished or cancelled trip in el, plus the planned route.
- * @param {HTMLElement} el @param {any} previous the trip map to replace, if any
- * @param {import('./lib/model.js').Booking} booking
- * @returns {any} the new map, or previous when there is nothing to draw
+ * The caller shows the map only when tripLines found something to draw.
+ * @param {HTMLElement} el
+ * @param {{ gps: [number, number][], planned: [number, number][] }} lines from tripLines
+ * @returns {any} the new map
  */
-export function drawTripMap(el, previous, booking) {
-  const gps = cleanTrail(parseLineString(booking.tracking));
-  const planned = parseLineString(booking.plannedRoute);
-  if (gps.length < 2 && planned.length < 2) {
-    el.textContent = t('history.noGps');
-    return previous;
-  }
-  previous?.remove();
+export function drawTripMap(el, { gps, planned }) {
   const map = addOsmTiles(L.map(el));
-  if (planned.length > 1) {
-    L.polyline(planned, { color: COLORS.planned, weight: 3, dashArray: '4 6' }).addTo(map);
-  }
-  if (gps.length > 1) {
-    L.polyline(gps, { color: COLORS.route, weight: 5 }).addTo(map);
-  }
+  if (planned.length) L.polyline(planned, { color: COLORS.planned, weight: 3, dashArray: '4 6' }).addTo(map);
+  if (gps.length) L.polyline(gps, { color: COLORS.route, weight: 5 }).addTo(map);
   const start = gps[0] || planned[0];
   const end = gps[gps.length - 1] || planned[planned.length - 1];
   L.circleMarker(start, { radius: 7, color: COLORS.route, fillColor: COLORS.route, fillOpacity: 1 })
