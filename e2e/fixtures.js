@@ -150,7 +150,7 @@ export const test = base.extend({
   activeBookings: [[], { option: true }],
   // What public/version.js sets, in place of the file generated from git. Set it with test.use({ version }).
   version: ['dev', { option: true }],
-  // Requests to the taxi API that the tests did not expect, so a test can assert there were none.
+  // Requests to the taxi API (or GitHub's, outside a preview) that the tests did not expect, so a test can assert there were none.
   // eslint-disable-next-line no-empty-pattern -- Playwright fixtures must destructure their first argument
   unexpected: async ({}, use) => {
     await use([]);
@@ -185,6 +185,9 @@ export const test = base.extend({
       if (url.host === 'api.github.com') {
         const m = url.pathname.match(/^\/repos\/sergimn\/GreenWheel\/commits\/([0-9a-f]{40})\/pulls$/);
         if (!m) return route.abort();
+        // Only a raw.githack preview asks: the Pages deploy and local copies have version.js.
+        if (new URL(route.request().frame().url()).host !== 'raw.githack.com')
+          unexpected.push(`GitHub ${url.pathname}`);
         return route.fulfill({ json: [{ number: 30, state: 'open', head: { sha: m[1] } }] });
       }
       // Leaflet comes from node_modules. It must be the version index.html loads, or the SRI hash fails.

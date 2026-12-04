@@ -43,14 +43,15 @@ test('commitPullsUrl: GitHub API list of the PRs holding a commit', () => {
   assert.equal(commitPullsUrl(SHA), `https://api.github.com/repos/sergimn/GreenWheel/commits/${SHA}/pulls`);
 });
 
-test('prOfCommit: the PR whose head is the commit, else an open one, else the first', () => {
+test('prOfCommit: the PR whose head is the commit, else an open one', () => {
   const other = 'fedcba9876543210fedcba9876543210fedcba98';
   const merged = { number: 12, state: 'closed', head: { sha: other } };
   const open = { number: 30, state: 'open', head: { sha: other } };
   const head = { number: 31, state: 'closed', head: { sha: SHA } };
   assert.equal(prOfCommit([merged, open, head], SHA), 31);
   assert.equal(prOfCommit([merged, open], SHA), 30);
-  assert.equal(prOfCommit([merged], SHA), 12);
+  // a main commit opened on raw.githack: the PR that merged it is not its preview
+  assert.equal(prOfCommit([merged], SHA), null);
   assert.equal(prOfCommit([], SHA), null);
   assert.equal(prOfCommit({ message: 'API rate limit exceeded' }, SHA), null);
   assert.equal(prOfCommit([{ number: 'x' }, { number: -1 }, null], SHA), null);

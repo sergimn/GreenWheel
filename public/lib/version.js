@@ -43,7 +43,8 @@ export function commitPullsUrl(sha) {
 
 /**
  * The PR a preview's commit belongs to, from commitPullsUrl's answer: the one whose head it is, else an
- * open one, else the first. null when there is none or the answer is not a list.
+ * open one. A closed PR that only contains the commit (a main commit merged by it) names none.
+ * null when there is none or the answer is not a list.
  * @param {unknown} pulls
  * @param {string} sha
  * @returns {number | null}
@@ -52,6 +53,6 @@ export function prOfCommit(pulls, sha) {
   if (!Array.isArray(pulls)) return null;
   /** @type {{ number: number, state?: string, head?: { sha?: string } }[]} */
   const prs = pulls.filter((p) => Number.isInteger(p?.number) && p.number > 0);
-  const pr = prs.find((p) => p.head?.sha === sha) ?? prs.find((p) => p.state === 'open') ?? prs[0];
+  const pr = prs.find((p) => p.head?.sha === sha) ?? prs.find((p) => p.state === 'open');
   return pr?.number ?? null;
 }

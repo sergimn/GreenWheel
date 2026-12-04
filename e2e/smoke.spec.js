@@ -4,7 +4,7 @@ import { activeEntry, API, expect, resumeBooking, SESSION, signIn, signInTrackin
 
 test.afterEach(({ pageErrors, unexpected }) => {
   expect(pageErrors, 'console errors').toEqual([]);
-  expect(unexpected, 'taxi API requests without a mock').toEqual([]);
+  expect(unexpected, 'taxi API or GitHub requests without a mock').toEqual([]);
 });
 
 test('signed out: the login screen loads in Catalan', async ({ page }) => {
