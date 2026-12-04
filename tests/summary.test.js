@@ -41,3 +41,14 @@ test('tripSummary: other payment methods use their label', () => {
   const card = { ...finished(), paymentMethod: PAYMENT.CARD };
   assert.equal(tripSummary(card, 'ca', t, paymentLabel).payment, 'Targeta');
 });
+
+test('tripSummary: no estimate line for a trip booked with no destination, by phone or in the app', () => {
+  const raw = JSON.parse(readFileSync(new URL('./fixtures/finished-booking.json', import.meta.url), 'utf8'));
+  // By phone the API prices it to the city centre; from this app it may come back with no destination at all.
+  for (const destiAddress of ['Destino no facilitado', 'bcn, España', null]) {
+    const s = tripSummary(normalizeBooking({ ...raw, destiAddress }), 'ca', t, paymentLabel);
+    assert.equal(s.estimate, '', String(destiAddress));
+    assert.equal(s.price, 'Preu final 12,95 €');
+    assert.equal(s.distance, '4,10 km');
+  }
+});

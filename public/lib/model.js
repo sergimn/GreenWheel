@@ -72,11 +72,11 @@ export const TAXI_PROFILE_ID = 0;
  * @property {[number, number] | null} dropoff  [lat, lng] of the destination, or null when the passenger gave none
  * @property {string | null} plannedRoute  WKT, or null when the passenger gave no destination
  * @property {string | null} tracking  WKT of the real GPS trail
- * @property {{ min: number | string, max: number | string } | null} estimatedPrice
+ * @property {{ min: number | string, max: number | string } | null} estimatedPrice  null without an exact destination
  * @property {number | string | null} finalPrice  null until the trip is paid (the API sends 0 before)
  * @property {number | null} amountCharged  the API's import as a number, 0 included: 0 after a no-taxi cancel
- * @property {number | string | null} estimatedDistance
- * @property {string | null} estimatedDuration
+ * @property {number | string | null} estimatedDistance  null without an exact destination
+ * @property {string | null} estimatedDuration  null without an exact destination
  * @property {number | string | null} realDistance
  * @property {string | null} realDuration
  * @property {string} vehicle  "brand · plate", or empty
@@ -141,6 +141,9 @@ function latLng(x, y) {
 export function normalizeBooking(raw) {
   const b = raw || {};
   const hasDestination = hasPlannedRoute(b);
+  // The API prices a booking with no destination, or only "bcn, España", to the city centre, a point
+  // the passenger never gave: that price, distance and duration mean nothing, so they are left out.
+  const hasExactDestination = hasDestination && !isVagueAddress(b.destiAddress);
   const note = typeof b.observacions === 'string' ? b.observacions.trim() : '';
   return {
     id: b.id,
@@ -152,15 +155,16 @@ export function normalizeBooking(raw) {
     pickup: latLng(b.origenX, b.origenY),
     destinationAddress: b.destiAddress || null,
     hasDestination,
-    hasExactDestination: hasDestination && !isVagueAddress(b.destiAddress),
+    hasExactDestination,
     dropoff: hasDestination ? latLng(b.destiX, b.destiY) : null,
     plannedRoute: hasDestination ? b.recorregutEstimat || null : null,
     tracking: b.tracking || null,
-    estimatedPrice: b.importEstimatMin != null ? { min: b.importEstimatMin, max: b.importEstimatMax } : null,
+    estimatedPrice:
+      hasExactDestination && b.importEstimatMin != null ? { min: b.importEstimatMin, max: b.importEstimatMax } : null,
     finalPrice: positive(b.import),
     amountCharged: b.import == null || b.import === '' || !Number.isFinite(+b.import) ? null : +b.import,
-    estimatedDistance: b.distanciaEstimada || null,
-    estimatedDuration: b.duradaEstimada || null,
+    estimatedDistance: (hasExactDestination && b.distanciaEstimada) || null,
+    estimatedDuration: (hasExactDestination && b.duradaEstimada) || null,
     realDistance: positive(b.realDistance),
     realDuration: b.realDuration || null,
     vehicle: [b.marca, b.matricula].filter(Boolean).join(' · '),

@@ -173,6 +173,18 @@ test('normalizeBooking: a destination that is only the city is a destination, bu
   assert.equal(b.hasExactDestination, false);
 });
 
+test('normalizeBooking: no estimate when the passenger gave no destination', () => {
+  // A phone booking with no destination is priced to the city centre: a point nobody gave.
+  for (const destiAddress of ['Destino no facilitado', 'Destino no facilitado, N/A', 'bcn, España', null]) {
+    const b = normalizeBooking({ ...rawBooking, destiAddress, destiX: '2.1686', destiY: '41.3874' });
+    assert.equal(b.estimatedPrice, null, String(destiAddress));
+    assert.equal(b.estimatedDistance, null, String(destiAddress));
+    assert.equal(b.estimatedDuration, null, String(destiAddress));
+  }
+  // The final price stays: that is what the taximeter charged.
+  assert.equal(normalizeBooking({ ...rawBooking, destiAddress: 'bcn, España' }).finalPrice, '11.20');
+});
+
 test('normalizeBooking: 0,0 coordinates are no point', () => {
   assert.equal(normalizeBooking({ origenX: '0', origenY: '0' }).pickup, null);
   assert.equal(normalizeBooking({ destiAddress: 'Glòries', destiX: '0', destiY: '0' }).dropoff, null);

@@ -431,7 +431,14 @@ test('live booking: the tab title follows the trip, and a hidden tab gets alerts
 
 test('live booking: a finished trip shows its summary and keeps the trail', async ({ page }) => {
   const id = 780;
-  let live = { id, estat: 4, tracking: 'LINESTRING(2.1404 41.3790, 2.1600 41.3900)' };
+  let live = {
+    id,
+    estat: 4,
+    destiAddress: 'Plaça de les Glòries',
+    destiX: '2.1870',
+    destiY: '41.4036',
+    tracking: 'LINESTRING(2.1404 41.3790, 2.1600 41.3900)',
+  };
   await page.clock.install();
   await signIn(page);
   await page.addInitScript(
@@ -595,7 +602,8 @@ test.describe('a taxi booked by phone', () => {
     const trip = page.locator('#current-trip');
     await expect(trip).toContainText(`Reserva ${API.phoneBooking.id}`);
     await expect(trip).toContainText('Sagrada Família, Barcelona → bcn, España');
-    await expect(trip).toContainText('Preu estimat: 11.7 – 14.6 €');
+    // Priced to the city centre, a point the passenger never gave: no estimate.
+    await expect(trip).not.toContainText('Preu estimat');
     // No taxi yet: the note is open, as written.
     const note = trip.locator('details.operator-note');
     await expect(note).toHaveAttribute('open', '');
