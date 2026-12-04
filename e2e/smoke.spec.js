@@ -39,12 +39,12 @@ test('a PR preview on raw.githack shows the commit and the PR GitHub names', asy
   /** @type {string[]} */
   const notFound = [];
   page.on('response', (r) => r.status() === 404 && notFound.push(new URL(r.url()).pathname));
-  await page.goto(`https://raw.githack.com/someone/GreenWheel/${sha}/public/index.html`);
+  await page.goto(`https://raw.githack.com/sergimn/GreenWheel/${sha}/public/index.html`);
   const version = page.locator('#app-version');
   await expect(version).toHaveText('fedcba9-PR30');
   await expect(version).toHaveAttribute('href', `https://github.com/sergimn/GreenWheel/commit/${sha}`);
   // raw.githack has no version.js to serve, as on the real preview: the browser logs that one 404, and only it.
-  expect(notFound).toEqual([`/someone/GreenWheel/${sha}/public/version.js`]);
+  expect(notFound).toEqual([`/sergimn/GreenWheel/${sha}/public/version.js`]);
   const loadErrors = pageErrors.filter((e) => e.startsWith('Failed to load resource') && e.includes('404'));
   expect(loadErrors).toHaveLength(1);
   pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((e) => !loadErrors.includes(e)));

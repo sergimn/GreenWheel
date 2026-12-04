@@ -1753,7 +1753,9 @@ async function findPreviewPr() {
   const version = appVersion(window.GW_VERSION, location.href);
   if (!version?.preview) return;
   try {
-    const r = await fetch(commitPullsUrl(version.sha), { headers: { Accept: 'application/vnd.github+json' } });
+    const r = await fetch(commitPullsUrl(version.repo, version.sha), {
+      headers: { Accept: 'application/vnd.github+json' },
+    });
     if (!r.ok) return;
     previewPr = prOfCommit(await r.json(), version.sha);
     if (previewPr) renderVersion();

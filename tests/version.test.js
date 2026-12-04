@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appVersion, commitPullsUrl, prOfCommit, REPO_URL } from '../public/lib/version.js';
+import { appVersion, commitPullsUrl, prOfCommit, REPO, REPO_URL } from '../public/lib/version.js';
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 
@@ -10,6 +10,7 @@ test('appVersion: uses the commit public/version.js names', () => {
     short: '0123456',
     label: '0123456',
     preview: false,
+    repo: REPO,
     url: `${REPO_URL}/commit/${SHA}`,
   });
 });
@@ -25,7 +26,7 @@ test('appVersion: reads the commit from a raw.githack preview URL', () => {
 
 test('appVersion: a raw.githack preview is marked, and names its PR once known', () => {
   const other = 'fedcba9876543210fedcba9876543210fedcba98';
-  const preview = `https://raw.githack.com/someone/GreenWheel/${other}/public/index.html`;
+  const preview = `https://raw.githack.com/sergimn/GreenWheel/${other}/public/index.html`;
   assert.equal(appVersion(undefined, preview)?.preview, true);
   assert.equal(appVersion(undefined, preview)?.label, 'fedcba9');
   const version = appVersion(undefined, preview, 30);
@@ -34,13 +35,17 @@ test('appVersion: a raw.githack preview is marked, and names its PR once known',
   assert.equal(version?.url, `${REPO_URL}/commit/${other}`);
   // the URL can't add a PR: a query string is ignored
   assert.equal(appVersion(undefined, `${preview}?pr=99`)?.label, 'fedcba9');
+  // a fork's preview links to the fork, and asks it
+  const fork = appVersion(undefined, `https://raw.githack.com/someone/GreenWheel/${other}/public/index.html`);
+  assert.equal(fork?.repo, 'someone/GreenWheel');
+  assert.equal(fork?.url, `https://github.com/someone/GreenWheel/commit/${other}`);
   // a copy with public/version.js is no preview
   assert.equal(appVersion(SHA, preview)?.preview, false);
   assert.equal(appVersion(SHA, 'http://localhost:8080/')?.preview, false);
 });
 
 test('commitPullsUrl: GitHub API list of the PRs holding a commit', () => {
-  assert.equal(commitPullsUrl(SHA), `https://api.github.com/repos/sergimn/GreenWheel/commits/${SHA}/pulls`);
+  assert.equal(commitPullsUrl(REPO, SHA), `https://api.github.com/repos/sergimn/GreenWheel/commits/${SHA}/pulls`);
 });
 
 test('prOfCommit: the PR whose head is the commit, else an open one', () => {

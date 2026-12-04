@@ -1,11 +1,12 @@
 // Which commit this copy of the app comes from, for the top bar.
 
-export const REPO_URL = 'https://github.com/sergimn/GreenWheel';
-const API_URL = 'https://api.github.com/repos/sergimn/GreenWheel';
+// This repository. A preview names its own, so a fork's previews link to and ask about the fork.
+export const REPO = 'sergimn/GreenWheel';
+export const REPO_URL = `https://github.com/${REPO}`;
 
 const SHA = /^[0-9a-f]{7,40}$/;
 // PR previews on raw.githack serve one commit's files: /<owner>/<repo>/<sha>/public/index.html
-const GITHACK = /^\/[^/]+\/[^/]+\/([0-9a-f]{40})\//;
+const GITHACK = /^\/([\w.-]+\/[\w.-]+)\/([0-9a-f]{40})\//;
 
 /**
  * The commit to show: the one public/version.js names (written from git locally and by the Pages deploy),
@@ -14,15 +15,18 @@ const GITHACK = /^\/[^/]+\/[^/]+\/([0-9a-f]{40})\//;
  * @param {string | undefined} written window.GW_VERSION
  * @param {string} href location.href
  * @param {number | null} [pr] see prOfCommit
- * @returns {{ sha: string, short: string, label: string, preview: boolean, url: string } | null}
+ * On a preview, repo is the owner/name in its URL, so a fork's previews name the fork.
+ * @returns {{ sha: string, short: string, label: string, preview: boolean, repo: string, url: string } | null}
  */
 export function appVersion(written, href, pr = null) {
   let sha = written && SHA.test(written) ? written : null;
+  let repo = REPO;
   let preview = false;
   if (!sha) {
     try {
       const url = new URL(href);
-      if (/(^|\.)githack\.com$/.test(url.hostname)) sha = url.pathname.match(GITHACK)?.[1] ?? null;
+      const m = /(^|\.)githack\.com$/.test(url.hostname) ? url.pathname.match(GITHACK) : null;
+      if (m) [, repo, sha] = m;
     } catch {
       // not a URL
     }
@@ -30,15 +34,17 @@ export function appVersion(written, href, pr = null) {
   }
   if (!sha) return null;
   const short = sha.slice(0, 7);
-  return { sha, short, label: pr ? `${short}-PR${pr}` : short, preview, url: `${REPO_URL}/commit/${sha}` };
+  const label = pr ? `${short}-PR${pr}` : short;
+  return { sha, short, label, preview, repo, url: `https://github.com/${repo}/commit/${sha}` };
 }
 
 /**
  * GitHub's list of the PRs that contain a commit. Public repository: no token needed.
+ * @param {string} repo owner/name, as appVersion gives it
  * @param {string} sha
  */
-export function commitPullsUrl(sha) {
-  return `${API_URL}/commits/${sha}/pulls`;
+export function commitPullsUrl(repo, sha) {
+  return `https://api.github.com/repos/${repo}/commits/${sha}/pulls`;
 }
 
 /**
