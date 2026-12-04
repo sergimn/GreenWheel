@@ -1018,6 +1018,9 @@ test('booking: with no destination none is sent, and Torna-ho a provar keeps the
 
   await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
   await expect(page.locator('#current-trip')).toContainText('Estació de Sants → sense destinació');
+  // The prices and route were for the rough destination, which wasn't booked: they are gone.
+  await expect(page.locator('#services .service')).toHaveCount(0);
+  await expect(page.locator('#map .leaflet-overlay-pane path')).toHaveCount(0);
   expect(posts).toHaveLength(1);
   expect(posts[0]).toMatchObject({
     departureX: '2.1404',

@@ -171,6 +171,8 @@ test('normalizeBooking: a destination that is only the city is a destination, bu
   const b = normalizeBooking({ ...rawBooking, destiAddress: 'bcn, España', destiX: '2.1686', destiY: '41.3874' });
   assert.equal(b.hasDestination, true);
   assert.equal(b.hasExactDestination, false);
+  // The API's route to the city centre is made up too.
+  assert.equal(b.plannedRoute, null);
 });
 
 test('normalizeBooking: no estimate when the passenger gave no destination', () => {

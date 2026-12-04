@@ -70,7 +70,7 @@ export const TAXI_PROFILE_ID = 0;
  * @property {boolean} hasDestination  false when the passenger gave no destination
  * @property {boolean} hasExactDestination  false also when the destination is only a city, like "bcn, España"
  * @property {[number, number] | null} dropoff  [lat, lng] of the destination, or null when the passenger gave none
- * @property {string | null} plannedRoute  WKT, or null when the passenger gave no destination
+ * @property {string | null} plannedRoute  WKT, or null without an exact destination
  * @property {string | null} tracking  WKT of the real GPS trail
  * @property {{ min: number | string, max: number | string } | null} estimatedPrice  null without an exact destination
  * @property {number | string | null} finalPrice  null until the trip is paid (the API sends 0 before)
@@ -157,7 +157,7 @@ export function normalizeBooking(raw) {
     hasDestination,
     hasExactDestination,
     dropoff: hasDestination ? latLng(b.destiX, b.destiY) : null,
-    plannedRoute: hasDestination ? b.recorregutEstimat || null : null,
+    plannedRoute: hasExactDestination ? b.recorregutEstimat || null : null,
     tracking: b.tracking || null,
     estimatedPrice:
       hasExactDestination && b.importEstimatMin != null ? { min: b.importEstimatMin, max: b.importEstimatMax } : null,

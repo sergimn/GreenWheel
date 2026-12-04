@@ -1224,6 +1224,9 @@ async function createBooking(shown, booked) {
     if (sessionChanged()) return refreshEstimateButton();
     state.bookingId = res.serviceId;
     state.retryServiceId = serviceId; // chosen again if no taxi is found
+    // With no destination, the prices and route were for a point the driver won't be given: not shown.
+    // Torna-ho a provar prices the trip again.
+    if (!booked.destination) resetQuote();
     setTripLocked(true);
     setBookingStatus(t('booking.created', { id: res.serviceId }));
     if (res.payment3ds2 && res.url3ds2) showPaymentLink(res.url3ds2);
