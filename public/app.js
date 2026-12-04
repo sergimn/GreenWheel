@@ -52,6 +52,7 @@ import {
   normalizeEstimate,
   normalizeHistory,
   pickText,
+  statusTone,
 } from './lib/model.js';
 import { createPoller } from './lib/poller.js';
 import { formatElapsed, searchDuration, searchHintKey, searchSeconds } from './lib/search.js';
@@ -1590,6 +1591,8 @@ async function loadHistory() {
         `<span class="when">${escapeHtml(formatDate(b.date, locale))}</span>` +
         `<span class="route">${escapeHtml(shortAddress(b.originAddress))} → ${escapeHtml(shortAddress(b.destinationAddress))}</span>` +
         `<span class="status">${escapeHtml(statusLabel(b.status))}</span>`;
+      const tone = statusTone(b.status);
+      if (tone) row.querySelector('.status')?.classList.add(`status-${tone}`);
       row.addEventListener('click', () => loadBookingDetail(b.id));
       list.appendChild(row);
     }

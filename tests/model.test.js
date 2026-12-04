@@ -4,6 +4,7 @@ import {
   FINAL_STATUSES,
   STATUS,
   isFinalStatus,
+  statusTone,
   isTaxiAssigned,
   normalizeActiveBookings,
   normalizeBooking,
@@ -276,4 +277,22 @@ test('pickText: the locale, then Spanish, then English, then empty', () => {
   assert.equal(pickText({ es: 'Coche', en: 'Car' }, 'ca'), 'Coche');
   assert.equal(pickText({ en: 'Car' }, 'ca'), 'Car');
   assert.equal(pickText(null, 'ca'), '');
+});
+
+test('statusTone: finished is done, both cancels are cancelled, other known codes are ongoing', () => {
+  assert.equal(statusTone(STATUS.FINISHED), 'done');
+  assert.equal(statusTone(STATUS.CANCELLED), 'cancelled');
+  assert.equal(statusTone(STATUS.PAYMENT_CANCELLED), 'cancelled');
+  for (const code of [
+    STATUS.PENDING,
+    STATUS.INTEGRATED,
+    STATUS.SEARCHING,
+    STATUS.ON_THE_WAY,
+    STATUS.AT_THE_DOOR,
+    STATUS.ON_BOARD,
+  ]) {
+    assert.equal(statusTone(code), 'ongoing');
+  }
+  assert.equal(statusTone(null), null);
+  assert.equal(statusTone(42), null);
 });

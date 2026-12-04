@@ -7,6 +7,9 @@
   --border: #d5ddd7;
   --error: #b3261e;
   --panel: #ffffff;
+  --status-done: #18733f;
+  --status-cancelled: #b3261e;
+  --status-ongoing: #8a5a00;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -19,6 +22,9 @@
     --border: #2b3530;
     --error: #ff8a80;
     --panel: #1a211d;
+    --status-done: #4cc77e;
+    --status-cancelled: #ff8a80;
+    --status-ongoing: #f2c94c;
   }
 }
 
@@ -31,6 +37,9 @@
   --border: #2b3530;
   --error: #ff8a80;
   --panel: #1a211d;
+  --status-done: #4cc77e;
+  --status-cancelled: #ff8a80;
+  --status-ongoing: #f2c94c;
 }
 
 * {
@@ -487,6 +496,16 @@ button.primary {
 .history-row .status {
   color: var(--muted);
   white-space: nowrap;
+}
+/* Light and dark values all reach at least 5.5:1 on --panel. */
+.history-row .status-done {
+  color: var(--status-done);
+}
+.history-row .status-cancelled {
+  color: var(--status-cancelled);
+}
+.history-row .status-ongoing {
+  color: var(--status-ongoing);
 }
 .history-row .route {
   overflow: hidden;

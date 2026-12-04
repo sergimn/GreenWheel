@@ -73,6 +73,7 @@ test('signed in: the history lists past trips and shows their details', async ({
   const row = page.locator('.history-row');
   await expect(row).toContainText('Estació de Sants');
   await expect(row).toContainText('Finalitzat');
+  await expect(row.locator('.status')).toHaveClass(/status-done/);
   await row.click();
   const detail = page.locator('#history-detail');
   await expect(detail).toContainText(`Reserva${API.detail.id}`);
