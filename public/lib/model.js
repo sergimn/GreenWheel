@@ -77,17 +77,16 @@ export const TAXI_PROFILE_ID = 0;
  * @property {I18nText | null} serviceName
  * @property {string | null} originAddress
  * @property {[number, number] | null} pickup  [lat, lng] of the pickup, or null when the API sends none
- * @property {string | null} destinationAddress
- * @property {boolean} hasDestination  false when the passenger gave no destination
- * @property {boolean} hasExactDestination  false also when the destination is only a city, like "bcn, España"
+ * @property {string | null} destinationAddress  null without a destination: no "Destino no facilitado"
+ * @property {boolean} hasDestination  false when the passenger gave none, or only the city, like "bcn, España"
  * @property {[number, number] | null} dropoff  [lat, lng] of the destination, or null when the passenger gave none
- * @property {string | null} plannedRoute  WKT, or null when the passenger gave no destination
+ * @property {string | null} plannedRoute  WKT, or null without a destination
  * @property {string | null} tracking  WKT of the real GPS trail
- * @property {{ min: number | string, max: number | string } | null} estimatedPrice
+ * @property {{ min: number | string, max: number | string } | null} estimatedPrice  null without a destination
  * @property {number | string | null} finalPrice  null until the trip is paid (the API sends 0 before)
  * @property {number | null} amountCharged  the API's import as a number, 0 included: 0 after a no-taxi cancel
- * @property {number | string | null} estimatedDistance
- * @property {string | null} estimatedDuration
+ * @property {number | string | null} estimatedDistance  null without a destination
+ * @property {string | null} estimatedDuration  null without a destination
  * @property {number | string | null} realDistance
  * @property {string | null} realDuration
  * @property {string} vehicle  "brand · plate", or empty
@@ -151,7 +150,10 @@ function latLng(x, y) {
 /** @param {any} raw @returns {Booking} */
 export function normalizeBooking(raw) {
   const b = raw || {};
-  const hasDestination = hasPlannedRoute(b);
+  // A phone operator can type just the city ("bcn, España") when the passenger gave no destination. The
+  // API places and prices it at the city centre, a point nobody gave: the text, the point, the route, the
+  // price, distance and duration all mean nothing then, so they are left out.
+  const hasDestination = hasPlannedRoute(b) && !isVagueAddress(b.destiAddress);
   const note = typeof b.observacions === 'string' ? b.observacions.trim() : '';
   return {
     id: b.id,
@@ -161,17 +163,17 @@ export function normalizeBooking(raw) {
     serviceName: b.tipusServeiI18n || null,
     originAddress: b.origenAddress || null,
     pickup: latLng(b.origenX, b.origenY),
-    destinationAddress: b.destiAddress || null,
+    destinationAddress: hasDestination ? b.destiAddress || null : null,
     hasDestination,
-    hasExactDestination: hasDestination && !isVagueAddress(b.destiAddress),
     dropoff: hasDestination ? latLng(b.destiX, b.destiY) : null,
     plannedRoute: hasDestination ? b.recorregutEstimat || null : null,
     tracking: b.tracking || null,
-    estimatedPrice: b.importEstimatMin != null ? { min: b.importEstimatMin, max: b.importEstimatMax } : null,
+    estimatedPrice:
+      hasDestination && b.importEstimatMin != null ? { min: b.importEstimatMin, max: b.importEstimatMax } : null,
     finalPrice: positive(b.import),
     amountCharged: b.import == null || b.import === '' || !Number.isFinite(+b.import) ? null : +b.import,
-    estimatedDistance: b.distanciaEstimada || null,
-    estimatedDuration: b.duradaEstimada || null,
+    estimatedDistance: (hasDestination && b.distanciaEstimada) || null,
+    estimatedDuration: (hasDestination && b.duradaEstimada) || null,
     realDistance: positive(b.realDistance),
     realDuration: b.realDuration || null,
     vehicle: [b.marca, b.matricula].filter(Boolean).join(' · '),

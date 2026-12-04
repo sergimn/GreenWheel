@@ -83,6 +83,33 @@ test('signed in: the history lists past trips and shows their details', async ({
   await expect(page.locator('#trip-map .leaflet-overlay-pane path')).toHaveCount(4); // 2 lines, start and end;
 });
 
+test('signed in: a past trip with no destination, or only the city, shows only where it started', async ({ page }) => {
+  await signIn(page);
+  const trip = {
+    id: 7020,
+    estat: 6,
+    dataServei: '2026-11-30T12:00:00.000Z',
+    origenAddress: 'Plaça de les Glòries',
+    origenX: '2.1870',
+    origenY: '41.4036',
+    destiAddress: 'Destino no facilitado',
+  };
+  // What a phone operator can type for no destination: placed at the city centre.
+  const cityOnly = { ...trip, id: 7021, destiAddress: 'bcn, España', destiX: '2.1686', destiY: '41.3874' };
+  await page.route('**/api/booking-rent/user/**', (route) => route.fulfill({ json: { booking: [trip, cityOnly] } }));
+  await page.route(`**/api/booking/${trip.id}`, (route) => route.fulfill({ json: trip }));
+  await page.goto('/');
+  await page.locator('#history-btn').click();
+  const routes = page.locator('.history-row .route');
+  await expect(routes).toHaveText(['Plaça de les Glòries', 'Plaça de les Glòries']);
+  const row = page.locator('.history-row').first();
+  await row.click();
+  const detail = page.locator('#history-detail');
+  await expect(detail).toContainText(`Reserva${trip.id}`);
+  await expect(detail).not.toContainText('Destino no facilitado');
+  await expect(detail).not.toContainText('Destinació');
+});
+
 test('signed in: a failed poll keeps the last status and says how old it is', async ({ page, pageErrors }) => {
   // Paused, so only runFor moves time and the ages below are exact.
   await page.clock.install({ time: new Date('2026-12-01T10:00:00Z') });
@@ -432,7 +459,14 @@ test('live booking: the tab title follows the trip, and a hidden tab gets alerts
 
 test('live booking: a finished trip shows its summary and keeps the trail', async ({ page }) => {
   const id = 780;
-  let live = { id, estat: 4, tracking: 'LINESTRING(2.1404 41.3790, 2.1600 41.3900)' };
+  let live = {
+    id,
+    estat: 4,
+    destiAddress: 'Plaça de les Glòries',
+    destiX: '2.1870',
+    destiY: '41.4036',
+    tracking: 'LINESTRING(2.1404 41.3790, 2.1600 41.3900)',
+  };
   await page.clock.install();
   await signIn(page);
   await page.addInitScript(
@@ -589,14 +623,16 @@ test.describe('a taxi booked by phone', () => {
     await signIn(page);
     await page.goto('/');
     const offer = page.locator('#active-bookings .active-booking');
-    await expect(offer).toContainText('Tens un taxi en curs: Sagrada Família, Barcelona → bcn, España');
+    await expect(offer).toContainText('Tens un taxi en curs: Sagrada Família, Barcelona → sense destinació');
     await offer.getByRole('button', { name: 'Segueix-lo' }).click();
 
     await expect(page.locator('#active-bookings')).toBeHidden();
     const trip = page.locator('#current-trip');
     await expect(trip).toContainText(`Reserva ${API.phoneBooking.id}`);
-    await expect(trip).toContainText('Sagrada Família, Barcelona → bcn, España');
-    await expect(trip).toContainText('Preu estimat: 11.7 – 14.6 €');
+    // "bcn, España" is what the operator typed for no destination.
+    await expect(trip).toContainText('Sagrada Família, Barcelona → sense destinació');
+    // Priced to the city centre, a point the passenger never gave: no estimate.
+    await expect(trip).not.toContainText('Preu estimat');
     // No taxi yet: the note is open, as written.
     const note = trip.locator('details.operator-note');
     await expect(note).toHaveAttribute('open', '');
@@ -604,7 +640,7 @@ test.describe('a taxi booked by phone', () => {
     await expect(note.locator('p')).toHaveText('AVISAT DE RETARD DE 15 MINUTS');
     await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
     await expect(page.locator('[name="origin"]')).toHaveValue('Sagrada Família, Barcelona');
-    // "bcn, España" is the city centre: an origin marker, but no destination marker and no route.
+    // An origin marker, but no destination marker and no route to the city centre.
     await expect(page.locator('#map .leaflet-marker-icon')).toHaveCount(1);
     await expect(page.locator('#map .leaflet-overlay-pane path')).toHaveCount(0);
     await expect(page.locator('#cancel-btn')).toBeVisible();
@@ -1011,6 +1047,9 @@ test('booking: with no destination none is sent, and Torna-ho a provar keeps the
 
   await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
   await expect(page.locator('#current-trip')).toContainText('Estació de Sants → sense destinació');
+  // The prices and route were for the rough destination, which wasn't booked: they are gone.
+  await expect(page.locator('#services .service')).toHaveCount(0);
+  await expect(page.locator('#map .leaflet-overlay-pane path')).toHaveCount(0);
   expect(posts).toHaveLength(1);
   expect(posts[0]).toMatchObject({
     departureX: '2.1404',
