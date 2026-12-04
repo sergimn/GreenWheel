@@ -889,8 +889,7 @@ function showBookedTrip(b) {
 function placeBookedPoints(b) {
   const origin = b.pickup;
   if (!origin) return; // nothing to place: the form stays as it is
-  // A destination that is only a city ("bcn, España") gets no marker and no route: its point is the city centre.
-  const destination = b.hasExactDestination ? b.dropoff : null;
+  const destination = b.hasDestination ? b.dropoff : null;
   /** @param {Point | null} p @param {[number, number]} at [lat, lng] */
   const near = (p, [lat, lng]) => p != null && Math.abs(+p.y - lat) < 1e-4 && Math.abs(+p.x - lng) < 1e-4;
   // Booked from this page: the points and route are already there.
@@ -1591,7 +1590,7 @@ async function loadHistory() {
       row.className = 'history-row';
       row.innerHTML =
         `<span class="when">${escapeHtml(formatDate(b.date, locale))}</span>` +
-        `<span class="route">${escapeHtml(shortAddress(b.originAddress))} → ${escapeHtml(shortAddress(b.destinationAddress))}</span>` +
+        `<span class="route">${escapeHtml(shortAddress(b.originAddress))}${b.destinationAddress ? ` → ${escapeHtml(shortAddress(b.destinationAddress))}` : ''}</span>` +
         `<span class="status">${escapeHtml(statusLabel(b.status))}</span>`;
       row.addEventListener('click', () => loadBookingDetail(b.id));
       list.appendChild(row);
