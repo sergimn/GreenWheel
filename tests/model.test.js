@@ -103,7 +103,6 @@ test('normalizeBooking: renames the API fields', () => {
     pickup: [41.379, 2.1404],
     destinationAddress: 'Glòries',
     hasDestination: true,
-    hasExactDestination: true,
     dropoff: [41.4036, 2.187],
     plannedRoute: 'LINESTRING(2 41, 3 42)',
     tracking: 'LINESTRING(2 41, 2.5 41.5)',
@@ -152,7 +151,7 @@ test('normalizeBooking: the pickup is [lat, lng] from the x/y strings, or null',
 test('normalizeBooking: no planned route when the passenger gave no destination', () => {
   const b = normalizeBooking({ ...rawBooking, destiAddress: 'Destino no facilitado' });
   assert.equal(b.hasDestination, false);
-  assert.equal(b.hasExactDestination, false);
+  assert.equal(b.destinationAddress, null);
   assert.equal(b.plannedRoute, null);
   assert.equal(b.dropoff, null);
 });
@@ -166,11 +165,25 @@ test('normalizeBooking: a booking sent with no destination may come back with no
   }
 });
 
-test('normalizeBooking: a destination that is only the city is a destination, but not an exact one', () => {
-  // Phone bookings can say "bcn, España", geocoded to the city centre.
+test('normalizeBooking: a destination that is only the city is no destination', () => {
+  // A phone operator can type "bcn, España" when the passenger gave none: the API puts it at the city centre.
   const b = normalizeBooking({ ...rawBooking, destiAddress: 'bcn, España', destiX: '2.1686', destiY: '41.3874' });
-  assert.equal(b.hasDestination, true);
-  assert.equal(b.hasExactDestination, false);
+  assert.equal(b.hasDestination, false);
+  assert.equal(b.destinationAddress, null);
+  assert.equal(b.dropoff, null);
+  assert.equal(b.plannedRoute, null);
+});
+
+test('normalizeBooking: no estimate when the passenger gave no destination', () => {
+  // A phone booking with no destination is priced to the city centre: a point nobody gave.
+  for (const destiAddress of ['Destino no facilitado', 'Destino no facilitado, N/A', 'bcn, España', null]) {
+    const b = normalizeBooking({ ...rawBooking, destiAddress, destiX: '2.1686', destiY: '41.3874' });
+    assert.equal(b.estimatedPrice, null, String(destiAddress));
+    assert.equal(b.estimatedDistance, null, String(destiAddress));
+    assert.equal(b.estimatedDuration, null, String(destiAddress));
+  }
+  // The final price stays: that is what the taximeter charged.
+  assert.equal(normalizeBooking({ ...rawBooking, destiAddress: 'bcn, España' }).finalPrice, '11.20');
 });
 
 test('normalizeBooking: 0,0 coordinates are no point', () => {
