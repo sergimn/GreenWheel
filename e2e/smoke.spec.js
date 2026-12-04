@@ -80,6 +80,39 @@ test('signed in: the history lists past trips and shows their details', async ({
   await expect(detail).toContainText('VehicleToyota · 1234ABC');
   await expect(detail).toContainText('PagamentEfectiu');
   await expect(page.locator('#trip-map .leaflet-overlay-pane path')).toHaveCount(4); // 2 lines, start and end;
+  await expect(page.locator('.trip-legend')).toHaveText(
+    'Línia verda: recorregut GPS real · discontínua: ruta prevista',
+  );
+});
+
+test('signed in: a cancelled trip with no GPS shows no map or legend', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/booking-rent/user/**', (route) =>
+    route.fulfill({ json: { booking: [{ ...API.history.booking[0], estat: 6 }] } }),
+  );
+  await page.route(`**/api/booking/${API.detail.id}`, (route) =>
+    route.fulfill({
+      json: {
+        id: API.detail.id,
+        estat: 6,
+        dataServei: '2026-11-30T10:00:00Z',
+        origenAddress: 'Estació de Sants',
+        destiAddress: 'Destino no facilitado',
+        tracking: null,
+        metodePagament: 0,
+      },
+    }),
+  );
+  await page.goto('/');
+  await page.locator('#history-btn').click();
+  const row = page.locator('.history-row');
+  await expect(row.locator('.status')).toHaveText('Cancel·lat');
+  await row.click();
+  const detail = page.locator('#history-detail');
+  await expect(detail).toContainText('EstatCancel·lat');
+  await expect(detail.locator('.trip-legend')).toHaveCount(0);
+  await expect(detail.locator('#trip-map')).toHaveCount(0);
+  await expect(detail).not.toContainText('GPS');
 });
 
 test('signed in: a past trip with no destination, or only the city, shows only where it started', async ({ page }) => {
