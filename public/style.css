@@ -8,7 +8,7 @@
   --error: #b3261e;
   --panel: #ffffff;
   --status-done: #18733f;
-  --status-cancelled: #b3261e;
+  --status-cancelled: var(--error);
   --status-ongoing: #8a5a00;
 }
 
@@ -23,7 +23,7 @@
     --error: #ff8a80;
     --panel: #1a211d;
     --status-done: #4cc77e;
-    --status-cancelled: #ff8a80;
+    --status-cancelled: var(--error);
     --status-ongoing: #f2c94c;
   }
 }
@@ -38,7 +38,7 @@
   --error: #ff8a80;
   --panel: #1a211d;
   --status-done: #4cc77e;
-  --status-cancelled: #ff8a80;
+  --status-cancelled: var(--error);
   --status-ongoing: #f2c94c;
 }
 

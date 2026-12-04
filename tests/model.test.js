@@ -4,13 +4,13 @@ import {
   FINAL_STATUSES,
   STATUS,
   isFinalStatus,
-  statusTone,
   isTaxiAssigned,
   normalizeActiveBookings,
   normalizeBooking,
   normalizeEstimate,
   normalizeHistory,
   pickText,
+  statusTone,
 } from '../public/lib/model.js';
 
 test('isFinalStatus: finished, cancelled and payment cancelled stop tracking', () => {
@@ -283,16 +283,10 @@ test('statusTone: finished is done, both cancels are cancelled, other known code
   assert.equal(statusTone(STATUS.FINISHED), 'done');
   assert.equal(statusTone(STATUS.CANCELLED), 'cancelled');
   assert.equal(statusTone(STATUS.PAYMENT_CANCELLED), 'cancelled');
-  for (const code of [
-    STATUS.PENDING,
-    STATUS.INTEGRATED,
-    STATUS.SEARCHING,
-    STATUS.ON_THE_WAY,
-    STATUS.AT_THE_DOOR,
-    STATUS.ON_BOARD,
-  ]) {
+  for (const code of Object.values(STATUS).filter((c) => !FINAL_STATUSES.includes(c))) {
     assert.equal(statusTone(code), 'ongoing');
   }
+  assert.equal(statusTone('5'), null);
   assert.equal(statusTone(null), null);
   assert.equal(statusTone(42), null);
 });
