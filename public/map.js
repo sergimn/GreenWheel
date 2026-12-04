@@ -163,12 +163,8 @@ export function addCenterControl(map, onClick) {
  */
 export function drawTripMap(el, { gps, planned }) {
   const map = addOsmTiles(L.map(el));
-  if (planned.length > 1) {
-    L.polyline(planned, { color: COLORS.planned, weight: 3, dashArray: '4 6' }).addTo(map);
-  }
-  if (gps.length > 1) {
-    L.polyline(gps, { color: COLORS.route, weight: 5 }).addTo(map);
-  }
+  if (planned.length) L.polyline(planned, { color: COLORS.planned, weight: 3, dashArray: '4 6' }).addTo(map);
+  if (gps.length) L.polyline(gps, { color: COLORS.route, weight: 5 }).addTo(map);
   const start = gps[0] || planned[0];
   const end = gps[gps.length - 1] || planned[planned.length - 1];
   L.circleMarker(start, { radius: 7, color: COLORS.route, fillColor: COLORS.route, fillOpacity: 1 })

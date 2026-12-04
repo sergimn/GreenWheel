@@ -1602,6 +1602,8 @@ async function loadHistory() {
 /** @param {string | number} id */
 async function loadBookingDetail(id) {
   const box = $('#history-detail');
+  state.tripMap?.remove();
+  state.tripMap = null;
   box.textContent = t('history.loading');
   try {
     const b = normalizeBooking(await api.request(`/booking/${encodeURIComponent(id)}`));
@@ -1634,8 +1636,6 @@ async function loadBookingDetail(id) {
     // Without GPS or a planned route there is nothing to draw, so the detail ends at the list.
     const lines = tripLines(b);
     const legendKey = tripLegendKey(lines);
-    state.tripMap?.remove();
-    state.tripMap = null;
     box.innerHTML =
       `<dl class="details">${shown.map(([k, v]) => `<dt>${escapeHtml(t(k))}</dt><dd>${escapeHtml(v)}</dd>`).join('')}</dl>` +
       (legendKey
