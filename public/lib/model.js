@@ -27,6 +27,17 @@ export function isFinalStatus(code) {
   return FINAL_STATUSES.includes(/** @type {any} */ (code));
 }
 
+/**
+ * How a status reads at a glance in the history: done (finished), cancelled (by anyone, or an
+ * abandoned payment) or ongoing (any other known status). Null for a missing or unknown code.
+ * @param {unknown} code @returns {'done' | 'cancelled' | 'ongoing' | null}
+ */
+export function statusTone(code) {
+  if (code === STATUS.FINISHED) return 'done';
+  if (code === STATUS.CANCELLED || code === STATUS.PAYMENT_CANCELLED) return 'cancelled';
+  return Object.values(STATUS).includes(/** @type {any} */ (code)) ? 'ongoing' : null;
+}
+
 /** Payment method codes. Bookings from this app are always cash. */
 export const PAYMENT = Object.freeze({ CASH: 0, CARD: 1, COMPANY: 2, CASH_AND_COMPANY: 3, POS: 4 });
 
