@@ -81,7 +81,7 @@ import {
 } from './map.js';
 import { tripLegendKey, tripLines } from './lib/history.js';
 import { tripSummary } from './lib/summary.js';
-import { appVersion } from './lib/version.js';
+import { appVersion, commitPullsUrl, prOfCommit } from './lib/version.js';
 import { setSignedIn, showView } from './views.js';
 
 /** @typedef {import('./lib/api.js').Session} Session */
@@ -1736,13 +1736,30 @@ function setLocale(code) {
 }
 
 // The commit this copy comes from, linked on GitHub. 'dev' when it is not known.
+/** @type {number | null} the PR a raw.githack preview's commit belongs to, once GitHub has said */
+let previewPr = null;
 function renderVersion() {
   const link = /** @type {HTMLAnchorElement} */ ($('#app-version'));
-  const version = appVersion(window.GW_VERSION, location.href);
+  const version = appVersion(window.GW_VERSION, location.href, previewPr);
   link.textContent = version?.label ?? 'dev';
   link.title = t('top.version', { version: version?.sha ?? 'dev' });
   if (version) link.href = version.url;
   else link.removeAttribute('href');
+}
+
+// A PR preview has no version.js: ask GitHub which PR its commit belongs to. Without an answer the label
+// stays the plain commit.
+async function findPreviewPr() {
+  const version = appVersion(window.GW_VERSION, location.href);
+  if (!version?.preview) return;
+  try {
+    const r = await fetch(commitPullsUrl(version.sha), { headers: { Accept: 'application/vnd.github+json' } });
+    if (!r.ok) return;
+    previewPr = prOfCommit(await r.json(), version.sha);
+    if (previewPr) renderVersion();
+  } catch {
+    // offline or rate limited
+  }
 }
 
 // ---------- wiring ----------
@@ -1757,6 +1774,7 @@ function init() {
     writeItem(KEYS.locale, langSelect.value);
     setLocale(langSelect.value);
   });
+  void findPreviewPr();
 
   document.querySelectorAll('.tab').forEach((btn) =>
     btn.addEventListener('click', () => {

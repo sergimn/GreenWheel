@@ -20,7 +20,7 @@ Static frontend for the Taxi Ecològic booking API: plain ES modules in `public/
 - `public/lib/geo.js`: geometry helpers for tracking (distance between points)
 - `public/lib/storage.js`: `localStorage`, failing quietly when it is blocked
 - `public/lib/format.js`: formatting and parsing helpers
-- `public/lib/version.js`: the commit shown and linked in the top bar. `public/version.js` sets it and is not committed: `scripts/write-version.js` writes it from git on `npm install`, `npm run serve` and the git hooks after a commit, checkout, merge or rebase (not after `git reset`), and the Pages deploy writes it too. A raw.githack PR preview has no such file, so the commit is read from its URL
+- `public/lib/version.js`: the commit shown and linked in the top bar. `public/version.js` sets it and is not committed: `scripts/write-version.js` writes it from git on `npm install`, `npm run serve` and the git hooks after a commit, checkout, merge or rebase (not after `git reset`), and the Pages deploy writes it too. A raw.githack PR preview has no such file, so the commit is read from its URL, and the page asks GitHub's API which PR holds that commit to show `<sha>-PR<n>` (the plain commit if GitHub doesn't answer)
 - `public/lib/i18n.js`, `public/lib/strings.js`: UI texts. Only Catalan is written; other languages fall back to it. Static texts in `index.html` carry `data-i18n` keys and must match `strings.js` (a unit test checks this).
 
 Code in `public/lib/` has no DOM access. New logic that can live there should, with a unit test.

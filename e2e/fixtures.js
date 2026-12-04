@@ -181,6 +181,12 @@ export const test = base.extend({
         if (!path.startsWith(join(ROOT, 'public'))) return route.abort();
         return serveFile(route, path);
       }
+      // GitHub's list of the PRs holding a commit, which a PR preview asks for.
+      if (url.host === 'api.github.com') {
+        const m = url.pathname.match(/^\/repos\/sergimn\/GreenWheel\/commits\/([0-9a-f]{40})\/pulls$/);
+        if (!m) return route.abort();
+        return route.fulfill({ json: [{ number: 30, state: 'open', head: { sha: m[1] } }] });
+      }
       // Leaflet comes from node_modules. It must be the version index.html loads, or the SRI hash fails.
       if (url.host === 'unpkg.com') {
         const m = url.pathname.match(/^\/leaflet@([\d.]+)\/dist\/(.+)$/);

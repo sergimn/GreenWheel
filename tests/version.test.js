@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appVersion, REPO_URL } from '../public/lib/version.js';
+import { appVersion, commitPullsUrl, prOfCommit, REPO_URL } from '../public/lib/version.js';
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 
@@ -9,7 +9,7 @@ test('appVersion: uses the commit public/version.js names', () => {
     sha: SHA,
     short: '0123456',
     label: '0123456',
-    pr: null,
+    preview: false,
     url: `${REPO_URL}/commit/${SHA}`,
   });
 });
@@ -23,21 +23,37 @@ test('appVersion: reads the commit from a raw.githack preview URL', () => {
   assert.equal(appVersion(SHA, `https://raw.githack.com/someone/GreenWheel/${other}/public/index.html`)?.sha, SHA);
 });
 
-test('appVersion: names the PR of a raw.githack preview link', () => {
+test('appVersion: a raw.githack preview is marked, and names its PR once known', () => {
   const other = 'fedcba9876543210fedcba9876543210fedcba98';
   const preview = `https://raw.githack.com/someone/GreenWheel/${other}/public/index.html`;
-  const version = appVersion(undefined, `${preview}?pr=30`);
+  assert.equal(appVersion(undefined, preview)?.preview, true);
+  assert.equal(appVersion(undefined, preview)?.label, 'fedcba9');
+  const version = appVersion(undefined, preview, 30);
   assert.equal(version?.label, 'fedcba9-PR30');
-  assert.equal(version?.pr, 30);
   assert.equal(version?.short, 'fedcba9');
   assert.equal(version?.url, `${REPO_URL}/commit/${other}`);
-  // not a PR number: the plain commit
-  for (const query of ['', '?pr=', '?pr=0', '?pr=abc', '?pr=30x', '?pr=-3', '?pr=1234567']) {
-    assert.equal(appVersion(undefined, `${preview}${query}`)?.label, 'fedcba9', query);
-  }
-  // only on raw.githack: the Pages deploy and local copies keep the plain commit
-  assert.equal(appVersion(SHA, 'https://sergimn.github.io/GreenWheel/?pr=30')?.label, '0123456');
-  assert.equal(appVersion(SHA, 'http://localhost:8080/?pr=30')?.label, '0123456');
+  // the URL can't add a PR: a query string is ignored
+  assert.equal(appVersion(undefined, `${preview}?pr=99`)?.label, 'fedcba9');
+  // a copy with public/version.js is no preview
+  assert.equal(appVersion(SHA, preview)?.preview, false);
+  assert.equal(appVersion(SHA, 'http://localhost:8080/')?.preview, false);
+});
+
+test('commitPullsUrl: GitHub API list of the PRs holding a commit', () => {
+  assert.equal(commitPullsUrl(SHA), `https://api.github.com/repos/sergimn/GreenWheel/commits/${SHA}/pulls`);
+});
+
+test('prOfCommit: the PR whose head is the commit, else an open one, else the first', () => {
+  const other = 'fedcba9876543210fedcba9876543210fedcba98';
+  const merged = { number: 12, state: 'closed', head: { sha: other } };
+  const open = { number: 30, state: 'open', head: { sha: other } };
+  const head = { number: 31, state: 'closed', head: { sha: SHA } };
+  assert.equal(prOfCommit([merged, open, head], SHA), 31);
+  assert.equal(prOfCommit([merged, open], SHA), 30);
+  assert.equal(prOfCommit([merged], SHA), 12);
+  assert.equal(prOfCommit([], SHA), null);
+  assert.equal(prOfCommit({ message: 'API rate limit exceeded' }, SHA), null);
+  assert.equal(prOfCommit([{ number: 'x' }, { number: -1 }, null], SHA), null);
 });
 
 test('appVersion: null without a known commit', () => {

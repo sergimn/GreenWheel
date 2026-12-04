@@ -37,8 +37,7 @@ jobs:
       # raw.githack serves the files of one commit, so the link keeps working after later pushes.
       - name: Post the preview link
         run: |
-          # ?pr= makes the top bar show the version as <sha>-PR<number> (public/lib/version.js).
-          url="https://raw.githack.com/$REPO/$HEAD_SHA/public/index.html?pr=$PR_NUMBER"
+          url="https://raw.githack.com/$REPO/$HEAD_SHA/public/index.html"
           body=$(printf '%s\n\n%s\n\n%s' \
             '<!-- pr-preview -->' \
             "**Preview of commit \`${HEAD_SHA:0:7}\`:** $url" \
