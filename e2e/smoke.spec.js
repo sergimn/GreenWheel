@@ -34,6 +34,18 @@ test.describe('a copy built from a commit', () => {
   });
 });
 
+test('a PR preview on raw.githack shows the commit and the PR', async ({ page, pageErrors }) => {
+  const sha = 'fedcba9876543210fedcba9876543210fedcba98';
+  await page.goto(`https://raw.githack.com/someone/GreenWheel/${sha}/public/index.html?pr=30`);
+  const version = page.locator('#app-version');
+  await expect(version).toHaveText('fedcba9-PR30');
+  await expect(version).toHaveAttribute('href', `https://github.com/sergimn/GreenWheel/commit/${sha}`);
+  // raw.githack has no version.js to serve: the browser logs the 404, as it does on the real preview.
+  const missing = pageErrors.filter((e) => e.includes('404'));
+  expect(missing).toHaveLength(1);
+  pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((e) => !missing.includes(e)));
+});
+
 test('language picker: untranslated languages keep the Catalan texts', async ({ page }) => {
   await page.goto('/');
   await page.locator('#lang-select').selectOption('en');

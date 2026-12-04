@@ -1739,7 +1739,7 @@ function setLocale(code) {
 function renderVersion() {
   const link = /** @type {HTMLAnchorElement} */ ($('#app-version'));
   const version = appVersion(window.GW_VERSION, location.href);
-  link.textContent = version?.short ?? 'dev';
+  link.textContent = version?.label ?? 'dev';
   link.title = t('top.version', { version: version?.sha ?? 'dev' });
   if (version) link.href = version.url;
   else link.removeAttribute('href');

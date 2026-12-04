@@ -173,6 +173,14 @@ export const test = base.extend({
         if (!path.startsWith(join(ROOT, 'public'))) return route.abort();
         return serveFile(route, path);
       }
+      // A PR preview: raw.githack serves the commit's public/ folder, without the uncommitted version.js.
+      if (url.host === 'raw.githack.com') {
+        const m = url.pathname.match(/^\/[^/]+\/[^/]+\/[0-9a-f]{40}\/public\/(.+)$/);
+        if (!m || m[1] === 'version.js') return route.fulfill({ status: 404, body: '404: Not Found' });
+        const path = normalize(join(ROOT, 'public', m[1]));
+        if (!path.startsWith(join(ROOT, 'public'))) return route.abort();
+        return serveFile(route, path);
+      }
       // Leaflet comes from node_modules. It must be the version index.html loads, or the SRI hash fails.
       if (url.host === 'unpkg.com') {
         const m = url.pathname.match(/^\/leaflet@([\d.]+)\/dist\/(.+)$/);
