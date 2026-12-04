@@ -4,7 +4,7 @@ import { activeEntry, API, expect, resumeBooking, SESSION, signIn, signInTrackin
 
 test.afterEach(({ pageErrors, unexpected }) => {
   expect(pageErrors, 'console errors').toEqual([]);
-  expect(unexpected, 'taxi API requests without a mock').toEqual([]);
+  expect(unexpected, 'taxi API or GitHub requests without a mock').toEqual([]);
 });
 
 test('signed out: the login screen loads in Catalan', async ({ page }) => {
@@ -32,6 +32,22 @@ test.describe('a copy built from a commit', () => {
     );
     await expect(version).toHaveAttribute('title', 'Versió 0123456789abcdef0123456789abcdef01234567');
   });
+});
+
+test('a PR preview on raw.githack shows the commit and the PR GitHub names', async ({ page, pageErrors }) => {
+  const sha = 'fedcba9876543210fedcba9876543210fedcba98';
+  /** @type {string[]} */
+  const notFound = [];
+  page.on('response', (r) => r.status() === 404 && notFound.push(new URL(r.url()).pathname));
+  await page.goto(`https://raw.githack.com/sergimn/GreenWheel/${sha}/public/index.html`);
+  const version = page.locator('#app-version');
+  await expect(version).toHaveText('fedcba9-PR30');
+  await expect(version).toHaveAttribute('href', `https://github.com/sergimn/GreenWheel/commit/${sha}`);
+  // raw.githack has no version.js to serve, as on the real preview: the browser logs that one 404, and only it.
+  expect(notFound).toEqual([`/sergimn/GreenWheel/${sha}/public/version.js`]);
+  const loadErrors = pageErrors.filter((e) => e.startsWith('Failed to load resource') && e.includes('404'));
+  expect(loadErrors).toHaveLength(1);
+  pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((e) => !loadErrors.includes(e)));
 });
 
 test('language picker: untranslated languages keep the Catalan texts', async ({ page }) => {

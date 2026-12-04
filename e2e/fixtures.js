@@ -150,7 +150,7 @@ export const test = base.extend({
   activeBookings: [[], { option: true }],
   // What public/version.js sets, in place of the file generated from git. Set it with test.use({ version }).
   version: ['dev', { option: true }],
-  // Requests to the taxi API that the tests did not expect, so a test can assert there were none.
+  // Requests to the taxi API (or GitHub's, outside a preview) that the tests did not expect, so a test can assert there were none.
   // eslint-disable-next-line no-empty-pattern -- Playwright fixtures must destructure their first argument
   unexpected: async ({}, use) => {
     await use([]);
@@ -172,6 +172,23 @@ export const test = base.extend({
         const path = normalize(join(ROOT, 'public', url.pathname === '/' ? 'index.html' : url.pathname));
         if (!path.startsWith(join(ROOT, 'public'))) return route.abort();
         return serveFile(route, path);
+      }
+      // A PR preview: raw.githack serves the commit's public/ folder, without the uncommitted version.js.
+      if (url.host === 'raw.githack.com') {
+        const m = url.pathname.match(/^\/[^/]+\/[^/]+\/[0-9a-f]{40}\/public\/(.+)$/);
+        if (!m || m[1] === 'version.js') return route.fulfill({ status: 404, body: '404: Not Found' });
+        const path = normalize(join(ROOT, 'public', m[1]));
+        if (!path.startsWith(join(ROOT, 'public'))) return route.abort();
+        return serveFile(route, path);
+      }
+      // GitHub's list of the PRs holding a commit, which a PR preview asks for.
+      if (url.host === 'api.github.com') {
+        const m = url.pathname.match(/^\/repos\/sergimn\/GreenWheel\/commits\/([0-9a-f]{40})\/pulls$/);
+        if (!m) return route.abort();
+        // Only a raw.githack preview asks: the Pages deploy and local copies have version.js.
+        if (new URL(route.request().frame().url()).host !== 'raw.githack.com')
+          unexpected.push(`GitHub ${url.pathname}`);
+        return route.fulfill({ json: [{ number: 30, state: 'open', head: { sha: m[1] } }] });
       }
       // Leaflet comes from node_modules. It must be the version index.html loads, or the SRI hash fails.
       if (url.host === 'unpkg.com') {
