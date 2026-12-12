@@ -940,7 +940,7 @@ test('live booking: a cancel sent from another tab is not shown as no taxi here'
   await expect(page.locator('#no-taxi')).toBeHidden();
 });
 
-// Nominatim's long names for two public places, as its search answers them.
+// Two public places as Nominatim's search answers them: the long name, and the address in parts.
 const LONG_NAMES = {
   sants: {
     place_id: 11,
@@ -948,8 +948,17 @@ const LONG_NAMES = {
     osm_id: 11,
     lat: '41.3790',
     lon: '2.1404',
+    name: 'Estació de Sants',
     display_name:
       'Estació de Sants, Plaça dels Països Catalans, la Bordeta, Sants-Montjuïc, Barcelona, Barcelonès, Barcelona, Catalunya, 08014, Espanya',
+    address: {
+      railway: 'Estació de Sants',
+      road: 'Plaça dels Països Catalans',
+      suburb: 'la Bordeta',
+      city: 'Barcelona',
+      postcode: '08014',
+      country: 'Espanya',
+    },
   },
   glories: {
     place_id: 12,
@@ -957,8 +966,17 @@ const LONG_NAMES = {
     osm_id: 12,
     lat: '41.4036',
     lon: '2.1870',
+    name: '',
     display_name:
       '34, Plaça de les Glòries Catalanes, el Parc i la Llacuna del Poblenou, Sant Martí, Barcelona, Barcelonès, Barcelona, Catalunya, 08018, Espanya',
+    address: {
+      house_number: '34',
+      road: 'Plaça de les Glòries Catalanes',
+      suburb: 'el Parc i la Llacuna del Poblenou',
+      city: 'Barcelona',
+      postcode: '08018',
+      country: 'Espanya',
+    },
   },
 };
 
@@ -998,8 +1016,8 @@ test('booking: the popup shows what will be booked and sends the short address t
   await expect(popup).toContainText('4 persones · 2 maletes · 3,95 km · En efectiu al taxista');
   const originLabel = popup.getByRole('textbox', { name: 'Origen' });
   const destinationLabel = popup.getByRole('textbox', { name: 'Destinació' });
-  await expect(originLabel).toHaveValue('Estació de Sants');
-  await expect(destinationLabel).toHaveValue('Plaça de les Glòries Catalanes, 34');
+  await expect(originLabel).toHaveValue('Estació de Sants - Barcelona');
+  await expect(destinationLabel).toHaveValue('Plaça de les Glòries Catalanes, 34 - Barcelona');
   await expect(popup).toContainText(`Punt del mapa: ${LONG_NAMES.sants.display_name}`);
   // It opens on Tornar, so a second tap or Enter doesn't book. Restaura shows only once a label changes.
   const back = popup.getByRole('button', { name: 'Tornar' });
@@ -1017,7 +1035,7 @@ test('booking: the popup shows what will be booked and sends the short address t
   await book.click();
   await expect(originLabel).toHaveValue('Estació de Sants, entrada principal');
   await popup.getByRole('button', { name: "Restaura el nom suggerit per a l'origen" }).click();
-  await expect(originLabel).toHaveValue('Estació de Sants');
+  await expect(originLabel).toHaveValue('Estació de Sants - Barcelona');
   await expect(originLabel).toBeFocused();
   await originLabel.fill('Estació de Sants, entrada principal');
 
@@ -1037,7 +1055,7 @@ test('booking: the popup shows what will be booked and sends the short address t
   await expect(destinationLabel).toHaveValue('');
   await expect(destinationLabel).toHaveAttribute('placeholder', LONG_NAMES.glories.display_name);
   await popup.getByRole('button', { name: 'Restaura el nom suggerit per a la destinació' }).click();
-  await expect(destinationLabel).toHaveValue('Plaça de les Glòries Catalanes, 34');
+  await expect(destinationLabel).toHaveValue('Plaça de les Glòries Catalanes, 34 - Barcelona');
   await confirmBooking(page);
   await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
   expect(posts).toHaveLength(1);
@@ -1048,10 +1066,65 @@ test('booking: the popup shows what will be booked and sends the short address t
     departureAddress: 'Estació de Sants, entrada principal',
     arrivalX: '2.187',
     arrivalY: '41.4036',
-    arrivalAddress: 'Plaça de les Glòries Catalanes, 34',
+    arrivalAddress: 'Plaça de les Glòries Catalanes, 34 - Barcelona',
     recorregut: API.estimate.info.wkt,
     priceEstimateMin: 11.65,
   });
+});
+
+test('booking: a point picked or moved on the map is suggested by its street, number and town', async ({ page }) => {
+  await signIn(page);
+  // What Nominatim's reverse lookup answers, for two public places: a town hall, then a village's main street.
+  const answers = [
+    {
+      name: 'Ajuntament',
+      display_name: 'Ajuntament, 1, Plaça de la Vila, Centre, el Prat de Llobregat, Baix Llobregat, Barcelona, Espanya',
+      address: { amenity: 'Ajuntament', house_number: '1', road: 'Plaça de la Vila', town: 'el Prat de Llobregat' },
+    },
+    {
+      name: 'Font',
+      display_name: 'Font, Carrer Major, Begues, Baix Llobregat, Barcelona, Espanya',
+      address: { amenity: 'Font', road: 'Carrer Major', village: 'Begues', municipality: 'Baix Llobregat' },
+    },
+  ];
+  let lookups = 0;
+  await page.route(
+    (url) => url.host === 'nominatim.openstreetmap.org' && url.pathname === '/reverse',
+    (route) => {
+      expect(new URL(route.request().url()).searchParams.get('addressdetails')).toBe('1');
+      return route.fulfill({ json: answers[Math.min(lookups++, 1)] });
+    },
+  );
+  await page.goto('/');
+  await page.locator('[data-pick="origin"]').click();
+  const box = await page.locator('#map').boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  const originField = page.locator('[name="origin"]');
+  await expect(originField).toHaveValue(answers[0].display_name);
+  await page.locator('[name="destination"]').fill('Glòries');
+  await page.locator('[data-search="destination"]').click();
+  await page.locator('[data-results="destination"] button', { hasText: 'Glòries' }).click();
+  await page.locator('.service').click();
+  const book = page.getByRole('button', { name: 'Reserva', exact: true });
+  await book.click();
+  const popup = page.getByRole('dialog', { name: 'Confirma la reserva' });
+  const originLabel = popup.getByRole('textbox', { name: 'Origen' });
+  await expect(originLabel).toHaveValue('Plaça de la Vila, 1 - el Prat de Llobregat');
+  // A place with no address parts keeps the short name from its long one.
+  await expect(popup.getByRole('textbox', { name: 'Destinació' })).toHaveValue('Plaça de les Glòries');
+  await popup.getByRole('button', { name: 'Tornar' }).click();
+
+  // The destination's marker moved: the new place's street and village, not the name of what is nearest.
+  const marker = await page.locator('.leaflet-marker-icon[title="Destinació"]').boundingBox();
+  await page.mouse.move(marker.x + marker.width / 2, marker.y + marker.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(marker.x - 80, marker.y + 60, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('[name="destination"]')).toHaveValue(answers[1].display_name);
+  await page.locator('.service').click();
+  await book.click();
+  await expect(originLabel).toHaveValue('Plaça de la Vila, 1 - el Prat de Llobregat');
+  await expect(popup.getByRole('textbox', { name: 'Destinació' })).toHaveValue('Carrer Major - Begues');
 });
 
 test('booking: with no destination none is sent, and Torna-ho a provar keeps the choice', async ({ page }) => {

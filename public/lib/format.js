@@ -33,10 +33,24 @@ export const CITY_BOX = '2.05,41.48,2.23,41.31';
 export const METRO_BOX = '1.7,41.8,2.5,41.1';
 
 // bounded: only results inside the box. Otherwise results inside the box are listed first.
+// addressdetails: each result carries its street, number and city apart, for the short address.
 /** @param {string} q @param {string} [viewbox] @param {boolean} [bounded] */
 export function nominatimSearchUrl(q, viewbox = METRO_BOX, bounded = false) {
-  const params = new URLSearchParams({ format: 'json', limit: '5', viewbox, bounded: bounded ? '1' : '0', q });
+  const params = new URLSearchParams({
+    format: 'json',
+    addressdetails: '1',
+    limit: '5',
+    viewbox,
+    bounded: bounded ? '1' : '0',
+    q,
+  });
   return `https://nominatim.openstreetmap.org/search?${params}`;
+}
+
+/** @param {number} lat @param {number} lng */
+export function nominatimReverseUrl(lat, lng) {
+  const params = new URLSearchParams({ format: 'json', addressdetails: '1', lat: String(lat), lon: String(lng) });
+  return `https://nominatim.openstreetmap.org/reverse?${params}`;
 }
 
 // Joins result lists in order, keeping the first copy of each OSM object. place_id is not stable

@@ -13,6 +13,7 @@ import {
   formatPrice,
   hasPlannedRoute,
   isVagueAddress,
+  nominatimReverseUrl,
   nominatimSearchUrl,
   parseActiveBooking,
   parseLineString,
@@ -117,6 +118,18 @@ test('nominatimSearchUrl: encodes the query and prefers the Barcelona viewbox', 
   assert.equal(url.searchParams.get('format'), 'json');
   assert.equal(url.searchParams.get('viewbox'), '1.7,41.8,2.5,41.1');
   assert.equal(url.searchParams.get('bounded'), '0');
+});
+
+test('nominatim URLs ask for the address in parts', () => {
+  assert.equal(new URL(nominatimSearchUrl('sant pau')).searchParams.get('addressdetails'), '1');
+  const url = new URL(nominatimReverseUrl(41.379, 2.1404));
+  assert.equal(url.origin + url.pathname, 'https://nominatim.openstreetmap.org/reverse');
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    format: 'json',
+    addressdetails: '1',
+    lat: '41.379',
+    lon: '2.1404',
+  });
 });
 
 test('nominatimSearchUrl: the city search only returns results inside the city box', () => {
