@@ -6,15 +6,18 @@ import { CHANNEL, PAYMENT } from './model.js';
 /** @typedef {import('./model.js').RouteInfo} RouteInfo */
 
 /**
- * Query for GET /booking/data-request: an immediate trip, paid in cash.
- * @param {Point} origin @param {Point} destination @param {Date} now
+ * Query for GET /booking/data-request: an immediate trip, paid in cash. With no destination (the passenger
+ * tells the driver), it asks for a trip that ends where it starts: only to learn which services there are.
+ * Its prices and route are never shown nor sent with the booking.
+ * @param {Point} origin @param {Point | null} destination @param {Date} now
  */
 export function buildEstimateQuery(origin, destination, now) {
+  const arrival = destination || origin;
   return {
     departureX: origin.x,
     departureY: origin.y,
-    arrivalX: destination.x,
-    arrivalY: destination.y,
+    arrivalX: arrival.x,
+    arrivalY: arrival.y,
     date: now.toISOString(),
     metodePagament: PAYMENT.CASH,
     detallMetodePagament: 0,

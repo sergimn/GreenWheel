@@ -19,6 +19,13 @@ test('buildEstimateQuery: an immediate cash trip between the two points', () => 
   });
 });
 
+test('buildEstimateQuery: with no destination, a trip that ends at the pickup, only to list the services', () => {
+  const q = buildEstimateQuery(origin, null, now);
+  assert.equal(q.arrivalX, origin.x);
+  assert.equal(q.arrivalY, origin.y);
+  assert.equal(q.departureX, origin.x);
+});
+
 test('buildBookingRequest: the body the official app sends, for the chosen service and route', () => {
   const body = buildBookingRequest({
     userId: 42,

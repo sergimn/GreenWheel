@@ -158,6 +158,12 @@ test('quoteMatches: only for the points the quote was asked for', () => {
   assert.equal(quoteMatches(quote, o, { ...d, y: '41.45' }), false);
   assert.equal(quoteMatches(null, o, d), false);
   assert.equal(quoteMatches(quote, null, d), false);
+  // A quote with no destination holds only while the trip has none.
+  assert.equal(quoteMatches(quote, o, null), false);
+  const pickupOnly = { origin: { ...o }, destination: null };
+  assert.equal(quoteMatches(pickupOnly, o, null), true);
+  assert.equal(quoteMatches(pickupOnly, o, d), false);
+  assert.equal(quoteMatches(pickupOnly, { ...o, x: '2.15' }, null), false);
 });
 
 test('parseActiveBooking: reads the new format and ids from older versions', () => {
