@@ -1209,7 +1209,11 @@ test('booking: a destination added after pricing the pickup alone prices the tri
   await page.locator('[data-results="origin"] button', { hasText: 'Estació de Sants' }).click();
   await page.getByRole('button', { name: 'Veure preus' }).click();
   await expect(page.locator('#services .service')).toContainText('Al taxímetre');
+  // A destination typed but not yet chosen drops the pickup-only prices and holds Veure preus back.
   await page.locator('[name="destination"]').fill('Glòries');
+  await expect(page.getByRole('button', { name: 'Veure preus' })).toBeDisabled();
+  await expect(page.locator('#services .service')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reserva', exact: true })).toBeHidden();
   await page.locator('[data-search="destination"]').click();
   await page.locator('[data-results="destination"] button', { hasText: 'Glòries' }).click();
   await expect(page.locator('#services .service')).toContainText('11.65 – 14.55 €');

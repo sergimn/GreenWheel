@@ -521,6 +521,9 @@ function onAddressInput(kind) {
   const point = state[kind];
   if (point && input.value !== point.address) clearPoint(kind);
   else state.pickSeq[kind]++; // a map click or location lookup still running must not overwrite the text
+  // Typing a destination over a trip priced with none: those prices were for booking with no destination.
+  if (kind === 'destination' && !state.destination && state.quote) resetQuote();
+  refreshEstimateButton(); // a destination typed but not chosen holds Veure preus back
   clearTimeout(state.searchTimers[kind]);
   if (input.value.trim().length < 3) {
     clearResults(kind);
@@ -576,9 +579,11 @@ function useMyLocation() {
   );
 }
 
-// Only the pickup is needed: with no destination, the passenger tells the driver where to go.
+// Only the pickup is needed: with no destination, the passenger tells the driver where to go. A destination
+// typed but not chosen from the results (or the map) waits to be chosen, so it isn't silently dropped.
 function refreshEstimateButton() {
-  $('#estimate-btn').disabled = !state.origin || tripBusy();
+  const halfTyped = !state.destination && $('[name="destination"]').value.trim() !== '';
+  $('#estimate-btn').disabled = !state.origin || halfTyped || tripBusy();
 }
 
 // While a booking is active, the trip can't be changed and a second one can't be started.
@@ -627,6 +632,7 @@ function leaveTrip({ keepStatus = false, keepTrail = false } = {}) {
     clearPoint('destination');
     $('[name="origin"]').value = '';
     $('[name="destination"]').value = '';
+    refreshEstimateButton();
   }
   $('#current-trip').classList.add('hidden');
   $('#current-trip').textContent = '';
