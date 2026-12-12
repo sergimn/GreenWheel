@@ -48,9 +48,10 @@ export const CHANNEL = Object.freeze({ ANDROID: 0, IOS: 1 });
 export const TAXI_PROFILE_ID = 0;
 
 /**
- * @typedef {{ x: string, y: string, address: string, addressPending?: boolean }} Point
- *   x = longitude and y = latitude, as strings like the official app sends them. addressPending: the
- *   street address is still being looked up.
+ * @typedef {{ x: string, y: string, address: string, label?: string, addressPending?: boolean }} Point
+ *   x = longitude and y = latitude, as strings like the official app sends them. address: the full
+ *   name. label: the short address suggested for the driver, when Nominatim's structured address
+ *   gave one. addressPending: the street address is still being looked up.
  * @typedef {Record<string, string>} I18nText  texts by locale code, as the API sends them
  *
  * @typedef {object} Service  one option in a price estimate

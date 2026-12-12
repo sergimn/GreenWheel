@@ -4,10 +4,12 @@ import {
   bookedPoints,
   cleanLabel,
   confirmSummary,
+  driverAddress,
   LABEL_MAX,
   labelFor,
   pointKey,
   rememberLabel,
+  suggestFor,
   suggestLabel,
   tripKey,
 } from '../public/lib/confirm.js';
@@ -166,4 +168,87 @@ test('confirmSummary: a service with no title or size still reads', () => {
   const s = confirmSummary({ service: bare, route: {}, noDestination: false, locale: 'ca', t });
   assert.equal(s.name, 'Servei 7');
   assert.equal(s.facts, '? persones · ? maletes · En efectiu al taxista');
+});
+
+test("driverAddress: street, number and city from Nominatim's address parts", () => {
+  const address = {
+    house_number: '34',
+    road: 'Plaça de les Glòries Catalanes',
+    suburb: 'Sant Martí',
+    city: 'Barcelona',
+  };
+  assert.equal(driverAddress({ display_name: GLORIES_34, address }), 'Plaça de les Glòries Catalanes, 34 - Barcelona');
+  // No number when the place has none.
+  assert.equal(
+    driverAddress({ address: { road: 'Carrer de Sants', city: 'Barcelona' } }),
+    'Carrer de Sants - Barcelona',
+  );
+  // No city given: the street and number alone.
+  assert.equal(driverAddress({ address: { road: 'Carrer de Sants', house_number: '79' } }), 'Carrer de Sants, 79');
+});
+
+test('driverAddress: the city is city, then town, then village, then municipality', () => {
+  const road = 'Carrer Major';
+  const all = { road, city: 'Badalona', town: 'Sitges', village: 'Begues', municipality: 'Garraf' };
+  assert.equal(driverAddress({ address: all }), 'Carrer Major - Badalona');
+  assert.equal(driverAddress({ address: { ...all, city: undefined } }), 'Carrer Major - Sitges');
+  assert.equal(
+    driverAddress({ address: { road, village: 'Begues', municipality: 'Garraf' } }),
+    'Carrer Major - Begues',
+  );
+  assert.equal(driverAddress({ address: { road, municipality: 'Garraf' } }), 'Carrer Major - Garraf');
+  // Smaller parts are not a city.
+  assert.equal(driverAddress({ address: { road, suburb: 'Sants', county: 'Barcelonès' } }), 'Carrer Major');
+});
+
+test('driverAddress: a pedestrian street or a square stands in for a missing road', () => {
+  assert.equal(
+    driverAddress({ address: { pedestrian: 'La Rambla', house_number: '91', city: 'Barcelona' } }),
+    'La Rambla, 91 - Barcelona',
+  );
+  assert.equal(
+    driverAddress({ address: { square: 'Plaça de Catalunya', city: 'Barcelona' } }),
+    'Plaça de Catalunya - Barcelona',
+  );
+  // A road wins over the others.
+  assert.equal(driverAddress({ address: { road: 'Carrer de Sants', pedestrian: 'La Rambla' } }), 'Carrer de Sants');
+});
+
+test('driverAddress: with no street, the name from the long name, and the city', () => {
+  assert.equal(
+    driverAddress({ display_name: SANTS, address: { railway: 'Estació de Sants', city: 'Barcelona' } }),
+    'Estació de Sants - Barcelona',
+  );
+  // A town found by its own name is not repeated.
+  assert.equal(
+    driverAddress({ display_name: 'Sitges, Garraf, Barcelona, Catalunya, Espanya', address: { town: 'Sitges' } }),
+    'Sitges',
+  );
+  // No parts at all: what suggestLabel makes of the long name.
+  assert.equal(driverAddress({ display_name: GLORIES_34 }), 'Plaça de les Glòries Catalanes, 34');
+  assert.equal(
+    driverAddress({ display_name: '41.37900, 2.14040', address: { city: 'Barcelona' } }),
+    '41.37900, 2.14040',
+  );
+  assert.equal(driverAddress(null), '');
+  assert.equal(driverAddress({ address: { road: 'x'.repeat(LABEL_MAX + 20), city: 'Barcelona' } }).length, LABEL_MAX);
+});
+
+test('suggestLabel: an address already in the short shape stays whole', () => {
+  // What a past booking made here gives back when it is booked again.
+  assert.equal(suggestLabel('Carrer de Sants, 79 - Barcelona'), 'Carrer de Sants, 79 - Barcelona');
+  assert.equal(suggestLabel('Carrer de Sants - Barcelona'), 'Carrer de Sants - Barcelona');
+});
+
+test("suggestFor: the point's short address, else the name from its long address", () => {
+  const label = 'Plaça dels Països Catalans - Barcelona';
+  assert.equal(suggestFor({ ...origin, label }), label);
+  assert.equal(suggestFor(origin), 'Estació de Sants');
+  assert.equal(labelFor({ ...origin, label }, null), label);
+  // The short address is the suggestion, so it is not kept as a typed label.
+  assert.equal(rememberLabel({ ...origin, label }, label), null);
+  assert.deepEqual(rememberLabel({ ...origin, label }, 'Estació de Sants'), {
+    key: '2.1404,41.379',
+    text: 'Estació de Sants',
+  });
 });

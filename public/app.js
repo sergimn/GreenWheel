@@ -12,7 +12,8 @@ import {
   confirmSummary,
   labelFor,
   rememberLabel,
-  suggestLabel,
+  driverAddress,
+  suggestFor,
   tripKey,
 } from './lib/confirm.js';
 import {
@@ -27,6 +28,7 @@ import {
   CITY_BOX,
   METRO_BOX,
   mergeSearchHits,
+  nominatimReverseUrl,
   nominatimSearchUrl,
   parseActiveBooking,
   parseLineString,
@@ -343,10 +345,10 @@ function initMap() {
     const token = ++state.pickSeq[kind];
     resetQuote(); // the shown prices are for the point being replaced
     $('#map-hint').textContent = t('map.findingAddress');
-    const address = await reverseGeocode(lat, lng);
+    const place = await reverseGeocode(lat, lng);
     // Dropped if the field was changed meanwhile, a booking started, or the user signed out.
     if (token !== state.pickSeq[kind] || tripBusy() || !state.session) return;
-    setPoint(kind, { lat, lng, address });
+    setPoint(kind, { lat, lng, address: place?.address ?? null, label: place?.label });
     $('#map-hint').textContent = t('map.pointChosen');
   });
 }
@@ -363,10 +365,13 @@ function setPickMode(kind) {
     : t('trip.defaultHint');
 }
 
-/** @param {PointKind} kind @param {{ lat: number, lng: number, address: string | null }} p */
-function setPoint(kind, { lat, lng, address }) {
+// label: the short address for the driver, when the place came from Nominatim with its parts.
+/** @param {PointKind} kind @param {{ lat: number, lng: number, address: string | null, label?: string }} p */
+function setPoint(kind, { lat, lng, address, label }) {
   state.pickSeq[kind]++;
+  /** @type {Point} */
   const point = { x: String(lng), y: String(lat), address: address || `${lat.toFixed(5)}, ${lng.toFixed(5)}` };
+  if (address && label) point.label = label;
   state[kind] = point;
   $(`[name="${kind}"]`).value = point.address;
   clearResults(kind);
@@ -388,8 +393,9 @@ function setPoint(kind, { lat, lng, address }) {
     moving.addressPending = false;
     // On a failed lookup the coordinates stay as the address, as for a map click.
     if (!moved || token !== state.pickSeq[kind] || tripBusy()) return;
-    moving.address = moved; // same point, so the prices still apply
-    $(`[name="${kind}"]`).value = moved;
+    moving.address = moved.address; // same point, so the prices still apply
+    if (moved.label) moving.label = moved.label;
+    $(`[name="${kind}"]`).value = moved.address;
   });
   state.markers[kind] = marker;
   hideNoTaxi(); // a new trip, so the last one's result no longer applies
@@ -427,18 +433,20 @@ function resetQuote() {
   setError('booking-error', '');
 }
 
-/** @param {number} lat @param {number} lng @returns {Promise<string | null>} */
+/** A place's full name and the short address suggested for the driver. @typedef {{ address: string, label: string }} PlaceName */
+
+/** @param {number} lat @param {number} lng @returns {Promise<PlaceName | null>} */
 async function reverseGeocode(lat, lng) {
   try {
-    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`);
+    const r = await fetch(nominatimReverseUrl(lat, lng));
     const j = await r.json();
-    return j.display_name || null;
+    return j.display_name ? { address: j.display_name, label: driverAddress(j) } : null;
   } catch {
     return null;
   }
 }
 
-/** @typedef {{ display_name: string, lat: string, lon: string, osm_type: string, osm_id: number }} SearchHit */
+/** @typedef {{ display_name: string, lat: string, lon: string, osm_type: string, osm_id: number, address?: import('./lib/confirm.js').AddressParts }} SearchHit */
 
 // City results first, then the rest of the metro area, without repeats.
 /** @param {string} q @returns {Promise<SearchHit[]>} */
@@ -485,7 +493,7 @@ async function searchField(kind) {
       b.type = 'button';
       b.textContent = h.display_name;
       b.addEventListener('click', () => {
-        setPoint(kind, { lat: +h.lat, lng: +h.lon, address: h.display_name });
+        setPoint(kind, { lat: +h.lat, lng: +h.lon, address: h.display_name, label: driverAddress(h) });
         state.map.setView([+h.lat, +h.lon], 15);
         input.blur(); // closes the phone keyboard so the map is visible
       });
@@ -561,10 +569,10 @@ function useMyLocation() {
   navigator.geolocation.getCurrentPosition(
     async (pos) => {
       const { latitude: lat, longitude: lng } = pos.coords;
-      const address = await reverseGeocode(lat, lng);
+      const place = await reverseGeocode(lat, lng);
       btn.disabled = tripBusy();
       if (stale()) return;
-      setPoint('origin', { lat, lng, address });
+      setPoint('origin', { lat, lng, address: place?.address ?? null, label: place?.label });
       state.map.setView([lat, lng], 16);
     },
     (err) => {
@@ -1095,7 +1103,7 @@ function renderConfirm() {
     const input = $(`#confirm-${kind}`);
     input.placeholder = point.address; // a blank label sends the full address
     $(`#confirm-${kind}-point`).textContent = t('confirm.mapPoint', { address: point.address });
-    const suggested = cleanLabel(input.value) === suggestLabel(point.address);
+    const suggested = cleanLabel(input.value) === suggestFor(point);
     $(`[data-restore="${kind}"]`).classList.toggle('hidden', suggested);
   }
   $('#confirm-destination-box').classList.toggle('hidden', noDestination);
@@ -1111,7 +1119,7 @@ function restoreLabel(kind) {
   const point = state.confirm.points?.[kind];
   if (!point) return;
   const input = $(`#confirm-${kind}`);
-  input.value = suggestLabel(point.address);
+  input.value = suggestFor(point);
   renderConfirm();
   input.focus();
 }
