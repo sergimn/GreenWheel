@@ -133,15 +133,17 @@ export function exportableSession(s) {
 }
 
 // A price quote is only valid for the exact points it was asked for. Points are { x, y } strings.
+// A quote with no destination (the passenger tells the driver) is valid only while there is none.
 /**
  * @typedef {{ x: string, y: string }} XY
- * @param {{ origin: XY, destination: XY } | null} quote
+ * @param {{ origin: XY, destination: XY | null } | null} quote
  * @param {XY | null} origin
  * @param {XY | null} destination
  */
 export function quoteMatches(quote, origin, destination) {
-  if (!quote || !origin || !destination) return false;
-  const same = (/** @type {XY} */ a, /** @type {XY} */ b) => a.x === b.x && a.y === b.y;
+  if (!quote || !origin) return false;
+  const same = (/** @type {XY | null} */ a, /** @type {XY | null} */ b) =>
+    a && b ? a.x === b.x && a.y === b.y : !a && !b;
   return same(quote.origin, origin) && same(quote.destination, destination);
 }
 

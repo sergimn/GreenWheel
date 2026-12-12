@@ -133,6 +133,18 @@ test('bookedPoints: no destination when the passenger will tell the driver', () 
   assert.equal(booked.origin.address, 'Sants');
 });
 
+test('bookedPoints: a trip with no destination books none, whatever the box says', () => {
+  const booked = bookedPoints({
+    origin,
+    destination: null,
+    originLabel: 'Sants',
+    destinationLabel: '',
+    noDestination: false,
+  });
+  assert.equal(booked.destination, null);
+  assert.equal(booked.origin.address, 'Sants');
+});
+
 const service = {
   id: 1,
   key: null,

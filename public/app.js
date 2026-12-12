@@ -158,7 +158,7 @@ const state = {
   ageTimer: null,
   /** @type {any} the Leaflet map in the history detail */
   tripMap: null,
-  /** @type {{ origin: Point, destination: Point } | null} the points the shown prices were asked for */
+  /** @type {{ origin: Point, destination: Point | null } | null} the points the shown prices were asked for */
   quote: null,
   estimateSeq: 0, // bumped whenever the quote is reset, so a late estimate is dropped
   searchSeq: { origin: 0, destination: 0 }, // same idea for address searches
@@ -178,7 +178,7 @@ const state = {
   /**
    * The popup Reserva opens: the points it shows, the labels typed for points (kept while the points stay),
    * and the trip the passenger chose to send with no destination.
-   * @type {{ points: { origin: Point, destination: Point } | null, origin: SavedLabel | null, destination: SavedLabel | null, noDestinationTrip: string | null }}
+   * @type {{ points: { origin: Point, destination: Point | null } | null, origin: SavedLabel | null, destination: SavedLabel | null, noDestinationTrip: string | null }}
    */
   confirm: { points: null, origin: null, destination: null, noDestinationTrip: null },
 };
@@ -529,6 +529,9 @@ function onAddressInput(kind) {
   const point = state[kind];
   if (point && input.value !== point.address) clearPoint(kind);
   else state.pickSeq[kind]++; // a map click or location lookup still running must not overwrite the text
+  // Typing a destination over a trip priced with none: those prices were for booking with no destination.
+  if (kind === 'destination' && !state.destination && state.quote) resetQuote();
+  refreshEstimateButton(); // a destination typed but not chosen holds Veure preus back
   clearTimeout(state.searchTimers[kind]);
   if (input.value.trim().length < 3) {
     clearResults(kind);
@@ -584,8 +587,11 @@ function useMyLocation() {
   );
 }
 
+// Only the pickup is needed: with no destination, the passenger tells the driver where to go. A destination
+// typed but not chosen from the results (or the map) waits to be chosen, so it isn't silently dropped.
 function refreshEstimateButton() {
-  $('#estimate-btn').disabled = !(state.origin && state.destination) || tripBusy();
+  const halfTyped = !state.destination && $('[name="destination"]').value.trim() !== '';
+  $('#estimate-btn').disabled = !state.origin || halfTyped || tripBusy();
 }
 
 // While a booking is active, the trip can't be changed and a second one can't be started.
@@ -634,6 +640,7 @@ function leaveTrip({ keepStatus = false, keepTrail = false } = {}) {
     clearPoint('destination');
     $('[name="origin"]').value = '';
     $('[name="destination"]').value = '';
+    refreshEstimateButton();
   }
   $('#current-trip').classList.add('hidden');
   $('#current-trip').textContent = '';
@@ -800,7 +807,7 @@ function showNoTaxi(b) {
   $('#no-taxi').classList.remove('hidden');
   // Screen readers hear the details with the headline, in the one alert.
   announce(`${$('#booking-status').textContent}. ${note}`, true);
-  if (state.retryServiceId != null && state.origin && state.destination) getEstimate();
+  if (state.retryServiceId != null && state.origin) getEstimate();
 }
 
 function hideNoTaxi() {
@@ -956,7 +963,7 @@ function renderCurrentTrip(b) {
 // ---------- estimate and booking ----------
 
 async function getEstimate() {
-  if (!state.origin || !state.destination || tripBusy()) return;
+  if (!state.origin || tripBusy()) return;
   // A new trip: the last one's trail would get in the way. Not for the re-estimate after a
   // no-taxi, which has no summary and would lose its "Cap taxi" page title.
   if (state.retryServiceId == null) closeTripSummary();
@@ -972,10 +979,14 @@ async function getEstimate() {
     if (seq !== state.estimateSeq) return; // the points changed while waiting
     const estimate = normalizeEstimate(raw);
     state.services = estimate.services;
-    state.route = estimate.route;
     state.quote = { origin, destination };
+    // With no destination the estimate was for a trip that ends where it starts: its route and prices
+    // mean nothing, so neither is kept nor shown, and the meter sets the price.
+    if (destination) {
+      state.route = estimate.route;
+      state.routeLine = drawRoute(state.map, state.routeLine, estimate.route.wkt);
+    }
     renderServices();
-    state.routeLine = drawRoute(state.map, state.routeLine, estimate.route.wkt);
     if (state.retryServiceId != null) chooseRetryService(state.retryServiceId);
   } catch (err) {
     if (seq !== state.estimateSeq) return;
@@ -995,14 +1006,16 @@ function renderServices() {
     return;
   }
   const locale = getLocale();
+  const noDestination = !state.quote?.destination;
   for (const s of state.services) {
     const el = document.createElement('div');
     el.className = 'service';
     const title = pickText(s.title, locale) || t('service.fallbackTitle', { id: s.id });
     const capacity = t('service.capacity', { people: s.people ?? '?', luggage: s.luggage ?? '?' });
     const distance = state.route.distance ? ` · ${formatDistance(state.route.distance, locale)}` : '';
+    const price = noDestination ? t('confirm.meterPrice') : formatPrice(s);
     el.innerHTML =
-      `<div>${escapeHtml(title)}</div><div class="price">${escapeHtml(formatPrice(s))}</div>` +
+      `<div>${escapeHtml(title)}</div><div class="price">${escapeHtml(price)}</div>` +
       `<div class="meta">${escapeHtml(capacity + distance)}</div>`;
     el.addEventListener('click', () => selectService(s, el));
     box.appendChild(el);
@@ -1046,16 +1059,17 @@ function selectService(s, el) {
 }
 
 // The trip as it was priced, or null, with the reason on screen, when it can't be booked as it is.
-/** @returns {{ origin: Point, destination: Point } | null} */
+// No destination: the passenger tells the driver.
+/** @returns {{ origin: Point, destination: Point | null } | null} */
 function pricedTrip() {
   const { origin, destination } = state;
-  if (!origin || !destination || !quoteMatches(state.quote, origin, destination)) {
+  if (!origin || !quoteMatches(state.quote, origin, destination)) {
     resetQuote();
     refreshEstimateButton();
     setError('booking-error', t('booking.addressesChanged'));
     return null;
   }
-  if (origin.addressPending || destination.addressPending) {
+  if (origin.addressPending || destination?.addressPending) {
     setError('booking-error', t('booking.addressPending'));
     return null;
   }
@@ -1078,8 +1092,11 @@ function openConfirm() {
   const { origin, destination } = trip;
   state.confirm.points = trip;
   $('#confirm-origin').value = labelFor(origin, state.confirm.origin);
-  $('#confirm-destination').value = labelFor(destination, state.confirm.destination);
-  $('#confirm-no-destination').checked = state.confirm.noDestinationTrip === tripKey(origin, destination);
+  $('#confirm-destination').value = destination ? labelFor(destination, state.confirm.destination) : '';
+  // A trip with no destination has nothing else to book, so the box is ticked and stays ticked.
+  const none = $('#confirm-no-destination');
+  none.checked = !destination || state.confirm.noDestinationTrip === tripKey(origin, destination);
+  none.disabled = !destination;
   renderConfirm();
   const dialog = confirmDialog();
   dialog.showModal();
@@ -1100,6 +1117,7 @@ function renderConfirm() {
   $('#confirm-facts').textContent = summary.facts;
   for (const kind of /** @type {PointKind[]} */ (['origin', 'destination'])) {
     const point = trip[kind];
+    if (!point) continue;
     const input = $(`#confirm-${kind}`);
     input.placeholder = point.address; // a blank label sends the full address
     $(`#confirm-${kind}-point`).textContent = t('confirm.mapPoint', { address: point.address });
@@ -1151,6 +1169,8 @@ function keepConfirmChoices() {
   if (!trip) return;
   state.confirm.points = null;
   state.confirm.origin = rememberLabel(trip.origin, $('#confirm-origin').value);
+  // With no destination there is no label nor choice to keep: the next popup ticks the box again.
+  if (!trip.destination) return;
   state.confirm.destination = rememberLabel(trip.destination, $('#confirm-destination').value);
   const none = $('#confirm-no-destination').checked;
   state.confirm.noDestinationTrip = none ? tripKey(trip.origin, trip.destination) : null;
@@ -1175,7 +1195,7 @@ function besideConfirm(e) {
 
 /**
  * Sends the booking the popup confirmed.
- * @param {{ origin: Point, destination: Point }} shown  the points the popup showed
+ * @param {{ origin: Point, destination: Point | null }} shown  the points the popup showed
  * @param {{ origin: Point, destination: Point | null }} booked  the same points with the popup's labels,
  *   and no destination when the passenger will tell the driver
  */

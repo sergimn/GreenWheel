@@ -135,8 +135,8 @@ export function rememberLabel(point, text) {
 /**
  * The points as they are booked: the same coordinates, with the popup's labels as the addresses the
  * driver reads. A blank label sends the full address. No destination when the passenger will tell
- * the driver.
- * @param {{ origin: Point, destination: Point, originLabel: string, destinationLabel: string, noDestination: boolean }} p
+ * the driver, or when the trip has none.
+ * @param {{ origin: Point, destination: Point | null, originLabel: string, destinationLabel: string, noDestination: boolean }} p
  * @returns {{ origin: Point, destination: Point | null }}
  */
 export function bookedPoints({ origin, destination, originLabel, destinationLabel, noDestination }) {
@@ -144,7 +144,7 @@ export function bookedPoints({ origin, destination, originLabel, destinationLabe
   const labelled = (p, label) => ({ x: p.x, y: p.y, address: cleanLabel(label) || p.address });
   return {
     origin: labelled(origin, originLabel),
-    destination: noDestination ? null : labelled(destination, destinationLabel),
+    destination: noDestination || !destination ? null : labelled(destination, destinationLabel),
   };
 }
 

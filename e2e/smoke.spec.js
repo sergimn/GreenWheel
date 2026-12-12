@@ -1203,6 +1203,102 @@ test('booking: with no destination none is sent, and Torna-ho a provar keeps the
   expect(posts[1]).toMatchObject({ arrivalX: null, arrivalAddress: null, price: null, type: posts[0].type });
 });
 
+test('booking: with only a pickup, Veure preus lists the services and Reserva books with no destination', async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date('2026-12-02T16:00:00Z') });
+  await signIn(page);
+  // Invented booking, in the shape the API uses for one with no destination.
+  const booking = {
+    id: 7012,
+    estat: 1,
+    dataCreacio: '2026-12-02T16:00:00Z',
+    import: 0,
+    origenAddress: 'Estació de Sants',
+    origenX: '2.1404',
+    origenY: '41.379',
+    destiAddress: 'Destino no facilitado',
+  };
+  const posts = await recordBookings(page, booking.id);
+  await page.route(`**/api/booking/${booking.id}`, (route) => route.fulfill({ json: booking }));
+  /** @type {URLSearchParams[]} */
+  const estimates = [];
+  page.on('request', (r) => {
+    const url = new URL(r.url());
+    if (url.pathname.endsWith('/booking/data-request')) estimates.push(url.searchParams);
+  });
+  await page.goto('/');
+  const estimate = page.getByRole('button', { name: 'Veure preus' });
+  await expect(estimate).toBeDisabled();
+  await page.locator('[name="origin"]').fill('Sants');
+  await page.locator('[data-search="origin"]').click();
+  await page.locator('[data-results="origin"] button', { hasText: 'Estació de Sants' }).click();
+  await expect(estimate).toBeEnabled();
+  await estimate.click();
+
+  // The services, with no price for a destination nobody gave: the meter sets it. No route either.
+  const service = page.locator('#services .service');
+  await expect(service).toHaveCount(1);
+  await expect(service).toContainText('Al taxímetre');
+  await expect(service).not.toContainText('€');
+  await expect(service).not.toContainText('km');
+  await expect(page.locator('#map .leaflet-overlay-pane path')).toHaveCount(0);
+  expect(estimates).toHaveLength(1);
+  expect(estimates[0].get('arrivalX')).toBe(estimates[0].get('departureX'));
+  expect(estimates[0].get('arrivalY')).toBe(estimates[0].get('departureY'));
+
+  await service.click();
+  await page.getByRole('button', { name: 'Reserva', exact: true }).click();
+  const popup = page.getByRole('dialog', { name: 'Confirma la reserva' });
+  const none = popup.getByRole('checkbox', { name: 'Sense destinació: la diré al taxista' });
+  await expect(none).toBeChecked();
+  await expect(none).toBeDisabled();
+  await expect(popup.getByRole('textbox', { name: 'Destinació' })).toBeHidden();
+  await expect(popup.getByText('Cap. La diràs al taxista quan pugis. El preu el marcarà el taxímetre.')).toBeVisible();
+  await expect(popup).toContainText('Al taxímetre');
+  await popup.getByRole('button', { name: 'Reserva sense destinació' }).click();
+  await expect(popup).toBeHidden();
+
+  await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+  expect(posts).toHaveLength(1);
+  expect(posts[0]).toMatchObject({
+    departureAddress: 'Estació de Sants',
+    arrivalX: null,
+    arrivalY: null,
+    arrivalAddress: null,
+    recorregut: null,
+    distance: null,
+    price: null,
+    priceEstimateMin: null,
+    priceEstimateMax: null,
+  });
+});
+
+test('booking: a destination added after pricing the pickup alone prices the trip again', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/');
+  await page.locator('[name="origin"]').fill('Sants');
+  await page.locator('[data-search="origin"]').click();
+  await page.locator('[data-results="origin"] button', { hasText: 'Estació de Sants' }).click();
+  await page.getByRole('button', { name: 'Veure preus' }).click();
+  await expect(page.locator('#services .service')).toContainText('Al taxímetre');
+  // A destination typed but not yet chosen drops the pickup-only prices and holds Veure preus back.
+  await page.locator('[name="destination"]').fill('Glòries');
+  await expect(page.getByRole('button', { name: 'Veure preus' })).toBeDisabled();
+  await expect(page.locator('#services .service')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reserva', exact: true })).toBeHidden();
+  await page.locator('[data-search="destination"]').click();
+  await page.locator('[data-results="destination"] button', { hasText: 'Glòries' }).click();
+  await expect(page.locator('#services .service')).toContainText('11.65 – 14.55 €');
+  await page.locator('#services .service').click();
+  await page.getByRole('button', { name: 'Reserva', exact: true }).click();
+  const popup = page.getByRole('dialog', { name: 'Confirma la reserva' });
+  const none = popup.getByRole('checkbox', { name: 'Sense destinació: la diré al taxista' });
+  await expect(none).not.toBeChecked();
+  await expect(none).toBeEnabled();
+  await expect(popup.getByRole('textbox', { name: 'Destinació' })).toBeVisible();
+});
+
 test.describe('on a short screen', () => {
   test.use({ viewport: { width: 375, height: 560 } });
 
