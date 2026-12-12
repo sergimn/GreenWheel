@@ -446,7 +446,7 @@ async function reverseGeocode(lat, lng) {
   }
 }
 
-/** @typedef {{ display_name: string, lat: string, lon: string, osm_type: string, osm_id: number, address?: import('./lib/confirm.js').AddressParts }} SearchHit */
+/** @typedef {{ display_name: string, name?: string, lat: string, lon: string, osm_type: string, osm_id: number, address?: import('./lib/confirm.js').AddressParts }} SearchHit */
 
 // City results first, then the rest of the metro area, without repeats.
 /** @param {string} q @returns {Promise<SearchHit[]>} */
@@ -493,7 +493,7 @@ async function searchField(kind) {
       b.type = 'button';
       b.textContent = h.display_name;
       b.addEventListener('click', () => {
-        setPoint(kind, { lat: +h.lat, lng: +h.lon, address: h.display_name, label: driverAddress(h) });
+        setPoint(kind, { lat: +h.lat, lng: +h.lon, address: h.display_name, label: driverAddress(h, { named: true }) });
         state.map.setView([+h.lat, +h.lon], 15);
         input.blur(); // closes the phone keyboard so the map is visible
       });

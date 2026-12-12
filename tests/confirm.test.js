@@ -231,7 +231,6 @@ test('driverAddress: with no street, the name from the long name, and the city',
     '41.37900, 2.14040',
   );
   assert.equal(driverAddress(null), '');
-  assert.equal(driverAddress({ address: { road: 'x'.repeat(LABEL_MAX + 20), city: 'Barcelona' } }).length, LABEL_MAX);
 });
 
 test('suggestLabel: an address already in the short shape stays whole', () => {
@@ -251,4 +250,38 @@ test("suggestFor: the point's short address, else the name from its long address
     key: '2.1404,41.379',
     text: 'Estació de Sants',
   });
+});
+
+test('driverAddress: a place searched by its name keeps the name when it has no number', () => {
+  const station = {
+    name: 'Estació de Sants',
+    display_name: SANTS,
+    address: { railway: 'Estació de Sants', road: 'Plaça dels Països Catalans', city: 'Barcelona' },
+  };
+  assert.equal(driverAddress(station, { named: true }), 'Estació de Sants - Barcelona');
+  // Picked on the map, the name is only what is nearest: the street stays.
+  assert.equal(driverAddress(station), 'Plaça dels Països Catalans - Barcelona');
+  // With a number the address is what was searched.
+  const numbered = { name: 'Mercat', address: { road: 'La Rambla', house_number: '91', city: 'Barcelona' } };
+  assert.equal(driverAddress(numbered, { named: true }), 'La Rambla, 91 - Barcelona');
+  // A street or a town found by its own name is not repeated.
+  const street = { name: 'Carrer Major', address: { road: 'Carrer Major', village: 'Begues' } };
+  assert.equal(driverAddress(street, { named: true }), 'Carrer Major - Begues');
+  assert.equal(driverAddress({ name: 'Sitges', address: { town: 'Sitges' } }, { named: true }), 'Sitges');
+  // No name in the answer: the street.
+  assert.equal(driverAddress({ name: '', address: { road: 'Carrer de Sants' } }, { named: true }), 'Carrer de Sants');
+});
+
+test('driverAddress: several numbers are joined, and a long street is cut before the number and city', () => {
+  const several = driverAddress({ address: { road: 'Carrer de Sants', house_number: '12,14', city: 'Barcelona' } });
+  assert.equal(several, 'Carrer de Sants, 12-14 - Barcelona');
+  assert.equal(
+    driverAddress({ address: { road: 'Carrer de Sants', house_number: '12; 14' } }),
+    'Carrer de Sants, 12-14',
+  );
+  // Sent like this, it is still the suggestion when the booking is read back.
+  assert.equal(suggestLabel(several), several);
+  const long = driverAddress({ address: { road: 'x'.repeat(LABEL_MAX + 20), house_number: '79', city: 'Barcelona' } });
+  assert.equal(long.length, LABEL_MAX);
+  assert.ok(long.endsWith('x, 79 - Barcelona'));
 });

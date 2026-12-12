@@ -1,7 +1,7 @@
 // The popup shown before a booking is sent: a last look at what will be booked, short address texts
 // for the driver ("Street, Number - City") instead of Nominatim's long names, and the choice to give
-// no destination. The map
-// points never change here, only the texts sent with them. No DOM here: app.js draws the popup.
+// no destination. The map points never change here, only the texts sent with them. No DOM here:
+// app.js draws the popup.
 import { formatDistance, formatPrice } from './format.js';
 import { pickText } from './model.js';
 
@@ -27,8 +27,8 @@ const SHORT_ADDRESS = /^[^,]+(?:, [^,]+)? - [^,]+$/;
  * The parts of Nominatim's structured address (addressdetails=1) the short address reads.
  * @typedef {Partial<Record<typeof STREET_KEYS[number] | typeof CITY_KEYS[number] | 'house_number', string>>} AddressParts
  */
-// Where Nominatim puts the street's name: `road` for nearly every street, the others for a
-// pedestrian street, a square or a path that has no road.
+// Where Nominatim puts the street's name: `road` for nearly every street, pedestrian ones included.
+// A point on a square with no road comes with `square`. The rest are in case a path has no road.
 const STREET_KEYS = /** @type {const} */ (['road', 'pedestrian', 'square', 'footway', 'path', 'cycleway']);
 // The place's size decides its key, so the first one present is taken, largest first. A small town
 // has no `city`: it comes as `town` or `village`. `municipality` is the last resort.
@@ -73,19 +73,29 @@ export function suggestLabel(address) {
  *   { road: 'Carrer de Sants', house_number: '79', city: 'Barcelona' } → "Carrer de Sants, 79 - Barcelona"
  * No number when the place has none. The city is `city`, else `town`, else `village`, else
  * `municipality`, and is left out when none is given. With no street, the name suggestLabel finds
- * in the long name stands in for it: "Estació de Sants - Barcelona".
- * @param {{ display_name?: string | null, address?: AddressParts | null } | null | undefined} place a Nominatim answer
+ * in the long name stands in for it: "Torre Baró - Barcelona".
+ *
+ * named: the place was chosen by its name, in a search. With no house number its name then goes in
+ * place of the street, which for a station or a hospital is often a service road or a platform:
+ * "Estació de Sants - Barcelona". Not for a point picked on the map, where the name is only that of
+ * whatever is nearest.
+ * @param {{ display_name?: string | null, name?: string | null, address?: AddressParts | null } | null | undefined} place a Nominatim answer
+ * @param {{ named?: boolean }} [options]
  */
-export function driverAddress(place) {
+export function driverAddress(place, { named = false } = {}) {
   const parts = place?.address ?? {};
   /** @param {readonly (keyof AddressParts)[]} keys */
   const first = (keys) => keys.map((k) => cleanLabel(parts[k])).find(Boolean) ?? '';
   const street = first(STREET_KEYS);
-  const number = cleanLabel(parts.house_number);
+  // Several numbers come as "12,14" or "12;14": joined by "-", so the text has only the one comma.
+  const number = cleanLabel(parts.house_number).replace(/\s*[,;]\s*/g, '-');
   const city = first(CITY_KEYS);
-  const where = street ? (number ? `${street}, ${number}` : street) : suggestLabel(place?.display_name);
+  const name = named && !number ? cleanLabel(place?.name) : '';
+  const where = name || street || suggestLabel(place?.display_name);
   if (!where || COORDINATES.test(where)) return where;
-  return cleanLabel(city && city !== where ? `${where} - ${city}` : where);
+  const tail = (number && !name ? `, ${number}` : '') + (city && city !== where ? ` - ${city}` : '');
+  // A name too long to fit is the part cut, so the number and the city stay.
+  return cleanLabel(where.slice(0, Math.max(0, LABEL_MAX - tail.length)).trim() + tail);
 }
 
 /**
