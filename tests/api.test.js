@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ApiError, createApi, pickTokens } from '../public/lib/api.js';
+import { ApiError, createApi, isSessionEndedElsewhere, pickTokens } from '../public/lib/api.js';
 
 const json = (status, body) =>
   new Response(body === undefined ? '' : JSON.stringify(body), {
@@ -175,4 +175,69 @@ test('pickTokens: keeps the session fields and defaults the token type', () => {
     token_type: 'Bearer',
     userId: 1,
   });
+});
+
+test('isSessionEndedElsewhere: only a 403 with error_206', () => {
+  assert.equal(isSessionEndedElsewhere(403, { errorCode: 'error_206', message: 'Log in other device' }), true);
+  assert.equal(isSessionEndedElsewhere(403, { errorCode: 'error_100' }), false);
+  assert.equal(isSessionEndedElsewhere(401, { errorCode: 'error_206' }), false);
+  assert.equal(isSessionEndedElsewhere(403, null), false);
+});
+
+function setupEnded(session, ...handlers) {
+  const { fetch, calls } = fakeFetch(...handlers);
+  const box = { session, ended: 0 };
+  const api = createApi({
+    baseUrl: 'https://api.test/api',
+    clientId: 'app',
+    clientSecret: 'secret',
+    getSession: () => box.session,
+    setSession: (s) => (box.session = s),
+    onSessionEnded: () => box.ended++,
+    fetch,
+  });
+  return { api, calls, box };
+}
+
+const takenOver = { errorCode: 'error_206', status: 'FORBIDDEN', message: 'Log in other device' };
+
+test('request: a token revoked by another device calls onSessionEnded and rejects', async () => {
+  const { api, box } = setupEnded(session, () => json(403, takenOver));
+  await assert.rejects(api.request('/users/1'), { status: 403 });
+  assert.equal(box.ended, 1);
+});
+
+test('request: an error_206 for a session already replaced does not end the new one', async () => {
+  const box = { session, ended: 0 };
+  const api = createApi({
+    baseUrl: 'https://api.test/api',
+    clientId: 'app',
+    clientSecret: 'secret',
+    getSession: () => box.session,
+    setSession: (s) => (box.session = s),
+    onSessionEnded: () => box.ended++,
+    fetch: async () => {
+      box.session = { ...session, access_token: 'other' }; // another account imported meanwhile
+      return json(403, takenOver);
+    },
+  });
+  await assert.rejects(api.request('/users/1'), { status: 403 });
+  assert.equal(box.ended, 0);
+});
+
+test('refreshTokens: a refresh token revoked by another device calls onSessionEnded', async () => {
+  const { api, box } = setupEnded(session, () => json(403, { ...takenOver, error: 'invalid_request' }));
+  await assert.rejects(api.refreshTokens());
+  assert.equal(box.ended, 1);
+});
+
+test('refreshTokens: stores the new tokens and sends the old refresh token', async () => {
+  const { api, calls, box } = setupEnded(session, () =>
+    json(200, { access_token: 'new', refresh_token: 'r2', token_type: 'bearer', userId: 1 }),
+  );
+  await api.refreshTokens();
+  assert.match(calls[0].body, /grant_type=refresh_token&refresh_token=r1/);
+  assert.equal(box.session.access_token, 'new');
+  assert.equal(box.session.refresh_token, 'r2');
+  assert.equal(box.ended, 0);
 });

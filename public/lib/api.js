@@ -21,6 +21,15 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * True for the API's answer to a token that was revoked because the account signed in or rotated
+ * its tokens on another device: HTTP 403 with errorCode "error_206" ("Log in other device").
+ * @param {number} status @param {unknown} data
+ */
+export function isSessionEndedElsewhere(status, data) {
+  return status === 403 && /** @type {any} */ (data)?.errorCode === 'error_206';
+}
+
 /** The session fields from a token response. @param {any} tokens @returns {Session} */
 export function pickTokens(tokens) {
   return {
@@ -45,6 +54,7 @@ export function randomUid() {
  * @param {string} options.clientSecret
  * @param {() => Session | null} options.getSession
  * @param {(session: Session) => void} options.setSession  called with the new tokens after a refresh
+ * @param {() => void} [options.onSessionEnded]  called when the API says another device took over the session
  * @param {typeof fetch} [options.fetch]
  * @param {() => number} [options.now]
  * @param {() => string} [options.uid]
@@ -55,6 +65,7 @@ export function createApi({
   clientSecret,
   getSession,
   setSession,
+  onSessionEnded = () => {},
   fetch: fetchImpl = (...args) => globalThis.fetch(...args),
   now = Date.now,
   uid = randomUid,
@@ -99,6 +110,7 @@ export function createApi({
       body: form.toString(),
     });
     const data = await res.json().catch(() => ({}));
+    if (fields.grant_type === 'refresh_token' && isSessionEndedElsewhere(res.status, data)) onSessionEnded();
     if (!res.ok) throw new Error(data.error_description || data.error || `HTTP ${res.status}`);
     return data;
   }
@@ -107,6 +119,8 @@ export function createApi({
   let refreshing = null;
 
   // Requests that get a 401 at the same time share one refresh, so the refresh token is used once.
+  // The API then revokes the previous access and refresh tokens, wherever they are held (checked by
+  // hand in Dec 2026: both answer 403 error_206 afterwards), so this also signs out other devices.
   function refreshTokens() {
     refreshing ??= (async () => {
       const session = getSession();
@@ -146,7 +160,10 @@ export function createApi({
     } catch {
       data = text;
     }
-    if (!res.ok) throw new ApiError(res.status, data);
+    if (!res.ok) {
+      if (isSessionEndedElsewhere(res.status, data) && getSession() === session) onSessionEnded();
+      throw new ApiError(res.status, data);
+    }
     return data;
   }
 
