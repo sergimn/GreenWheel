@@ -195,10 +195,11 @@ const api = createApi({
     state.session = session;
     writeJson(KEYS.session, session);
   },
-  onSessionEnded: () => {
+  // The server no longer accepts this session: stop everything that polls and ask to sign in again.
+  onSessionEnded: (reason) => {
     if (!state.session) return;
     logout();
-    setError('login-error', t('login.endedElsewhere'));
+    setError('login-error', t(reason === 'elsewhere' ? 'login.endedElsewhere' : 'login.rejected'));
   },
 });
 

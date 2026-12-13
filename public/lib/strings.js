@@ -29,6 +29,7 @@ export const MESSAGES = {
     'login.askCodeFirst': 'Primer demana el codi.',
     'login.codeFailed': 'Codi incorrecte o error: {error}',
     'login.failed': "No s'ha pogut entrar: {error}",
+    'login.rejected': 'La sessió ja no és vàlida. Torna a entrar.',
     'login.endedElsewhere': "S'ha tancat la sessió des d'un altre dispositiu. Torna a entrar.",
     'login.missingSecret': 'falta clientSecret a public/config.js',
 

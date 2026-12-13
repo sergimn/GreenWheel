@@ -1355,3 +1355,48 @@ test('session: a token revoked from another device goes back to the login with a
   );
   expect(await page.evaluate(() => localStorage.getItem('gw-session'))).toBeNull();
 });
+
+test('session: a token the server no longer accepts stops the polling and shows the login', async ({
+  page,
+  pageErrors,
+}) => {
+  await page.clock.install();
+  await signIn(page);
+  await page.addInitScript(() => {
+    localStorage.setItem('gw-active-booking', JSON.stringify({ id: '781', userId: 42 }));
+  });
+  let rejected = false;
+  let polls = 0;
+  let refreshes = 0;
+  await page.route('**/api/booking/781', (route) => {
+    polls++;
+    if (rejected) return route.fulfill({ status: 401, json: { error: 'invalid_token' } });
+    return route.fulfill({ json: { id: 781, estat: 1 } });
+  });
+  await page.route('**/api/oauth/token**', (route) => {
+    refreshes++;
+    return route.fulfill({ status: 400, json: { error: 'invalid_grant', error_description: 'Invalid refresh token' } });
+  });
+  try {
+    await page.goto('/');
+    await expect(page.locator('#booking-status')).toHaveText('Cercant un taxi');
+
+    rejected = true;
+    await page.clock.runFor(8000);
+    await expect(page.locator('#login-view')).toBeVisible();
+    await expect(page.locator('#login-error')).toHaveText('La sessió ja no és vàlida. Torna a entrar.');
+    expect(refreshes).toBe(1);
+    expect(await page.evaluate(() => localStorage.getItem('gw-session'))).toBeNull();
+
+    // Nothing polls any more.
+    const seen = polls;
+    await page.clock.runFor(120_000);
+    await page.waitForTimeout(300);
+    expect(polls).toBe(seen);
+    expect(refreshes).toBe(1);
+  } finally {
+    // The browser logs each refused response as a console error; only those are expected here.
+    const expected = (/** @type {string} */ e) => /the server responded with a status of 40[01]/.test(e);
+    pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((e) => !expected(e)));
+  }
+});
