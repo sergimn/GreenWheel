@@ -251,7 +251,7 @@ export const MESSAGES = {
     'token.hide': 'Amaga',
     'token.devices': 'Altres dispositius',
     'token.rotateHint':
-      "Canvia el token d'aquest navegador. Qualsevol altre lloc on hagis entrat amb aquest compte, també l'app oficial, haurà de tornar a entrar.",
+      "Canvia el token d'aquest navegador. On s'hagi copiat aquesta sessió, haurà de tornar a entrar.",
     'token.rotate': 'Tancar sessió a tots els altres dispositius',
     'token.import': 'Importa',
     'token.importHint': "Enganxa una sessió exportada. Substituirà la sessió actual d'aquest navegador.",

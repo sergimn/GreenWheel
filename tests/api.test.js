@@ -207,7 +207,7 @@ test('request: a token revoked by another device calls onSessionEnded and reject
   assert.equal(box.ended, 1);
 });
 
-test('request: an error_206 for a session already replaced does not end the new one', async () => {
+test('request: an error_206 after another account was imported does not end it', async () => {
   const box = { session, ended: 0 };
   const api = createApi({
     baseUrl: 'https://api.test/api',
@@ -217,7 +217,7 @@ test('request: an error_206 for a session already replaced does not end the new 
     setSession: (s) => (box.session = s),
     onSessionEnded: () => box.ended++,
     fetch: async () => {
-      box.session = { ...session, access_token: 'other' }; // another account imported meanwhile
+      box.session = { ...session, access_token: 'other', userId: 2 }; // another account imported meanwhile
       return json(403, takenOver);
     },
   });
@@ -240,4 +240,51 @@ test('refreshTokens: stores the new tokens and sends the old refresh token', asy
   assert.equal(box.session.access_token, 'new');
   assert.equal(box.session.refresh_token, 'r2');
   assert.equal(box.ended, 0);
+});
+
+test('request: an error_206 for tokens rotated here meanwhile is retried with the new ones', async () => {
+  const box = { session, ended: 0 };
+  /** @type {string[]} */
+  const auth = [];
+  const replies = [
+    () => {
+      box.session = { ...session, access_token: 'rotated', refresh_token: 'r2' }; // the button, while this was out
+      return json(403, takenOver);
+    },
+    () => json(200, { ok: true }),
+  ];
+  const api = createApi({
+    baseUrl: 'https://api.test/api',
+    clientId: 'app',
+    clientSecret: 'secret',
+    getSession: () => box.session,
+    setSession: (s) => (box.session = s),
+    onSessionEnded: () => box.ended++,
+    fetch: async (_url, init) => {
+      auth.push(init.headers.Authorization);
+      return replies.shift()();
+    },
+  });
+  assert.deepEqual(await api.request('/booking/1'), { ok: true });
+  assert.deepEqual(auth, ['Bearer old', 'Bearer rotated']);
+  assert.equal(box.ended, 0);
+});
+
+test('refreshTokens: an error_206 after another session was imported does not end that one', async () => {
+  const box = { session, ended: 0 };
+  const api = createApi({
+    baseUrl: 'https://api.test/api',
+    clientId: 'app',
+    clientSecret: 'secret',
+    getSession: () => box.session,
+    setSession: (s) => (box.session = s),
+    onSessionEnded: () => box.ended++,
+    fetch: async () => {
+      box.session = { access_token: 'x', refresh_token: 'y', token_type: 'Bearer', userId: 2 };
+      return json(403, takenOver);
+    },
+  });
+  await assert.rejects(api.refreshTokens());
+  assert.equal(box.ended, 0);
+  assert.equal(box.session.userId, 2);
 });

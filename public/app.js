@@ -1690,7 +1690,7 @@ async function loadBookingDetail(id) {
 function showTokenView() {
   showView('token');
   $('#token-export').classList.toggle('hidden', !state.session);
-  $('#token-devices').classList.toggle('hidden', !state.session);
+  $('#token-devices').classList.toggle('hidden', !state.session?.refresh_token);
   $('#token-status').textContent = '';
   setError('token-error', '');
   hideRevealedToken();
@@ -1728,10 +1728,10 @@ async function copyToken() {
   }
 }
 
-// Refreshing the tokens makes the API revoke the old ones, so any other browser or app holding
-// them is signed out; this one keeps the new tokens.
+// Refreshing the tokens makes the API revoke the old ones, so any other browser holding a copy of
+// this session is signed out; this one keeps the new tokens.
 async function signOutOtherDevices() {
-  if (!state.session) return;
+  if (!state.session?.refresh_token) return;
   const btn = $('#token-rotate-btn');
   btn.disabled = true;
   setError('token-error', '');

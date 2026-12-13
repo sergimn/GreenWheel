@@ -110,8 +110,11 @@ export function createApi({
       body: form.toString(),
     });
     const data = await res.json().catch(() => ({}));
-    if (fields.grant_type === 'refresh_token' && isSessionEndedElsewhere(res.status, data)) onSessionEnded();
-    if (!res.ok) throw new Error(data.error_description || data.error || `HTTP ${res.status}`);
+    if (!res.ok) {
+      const err = new ApiError(res.status, data);
+      err.message = data.error_description || data.error || `HTTP ${res.status}`;
+      throw err;
+    }
     return data;
   }
 
@@ -120,12 +123,20 @@ export function createApi({
 
   // Requests that get a 401 at the same time share one refresh, so the refresh token is used once.
   // The API then revokes the previous access and refresh tokens, wherever they are held (checked by
-  // hand in Dec 2026: both answer 403 error_206 afterwards), so this also signs out other devices.
+  // hand in Dec 2026: both answer 403 error_206 afterwards), so a copy of this session elsewhere is
+  // signed out.
   function refreshTokens() {
     refreshing ??= (async () => {
       const session = getSession();
       if (!session?.refresh_token) throw new Error('no refresh token');
-      const tokens = await requestToken({ grant_type: 'refresh_token', refresh_token: session.refresh_token });
+      let tokens;
+      try {
+        tokens = await requestToken({ grant_type: 'refresh_token', refresh_token: session.refresh_token });
+      } catch (err) {
+        const ended = err instanceof ApiError && isSessionEndedElsewhere(err.status, err.data);
+        if (ended && getSession() === session) onSessionEnded();
+        throw err;
+      }
       setSession({ ...session, ...pickTokens(tokens) });
     })().finally(() => {
       refreshing = null;
@@ -135,6 +146,7 @@ export function createApi({
 
   /**
    * An authenticated JSON request. On a 401 the tokens are refreshed once and the request retried.
+   * A 403 error_206 ends the session, unless the tokens were rotated here while it was out.
    * @param {string} path
    * @param {{ method?: string, body?: unknown, query?: Record<string, unknown> }} [options]
    * @returns {Promise<any>} the parsed JSON body, the text when it isn't JSON, or null when empty
@@ -161,7 +173,15 @@ export function createApi({
       data = text;
     }
     if (!res.ok) {
-      if (isSessionEndedElsewhere(res.status, data) && getSession() === session) onSessionEnded();
+      if (isSessionEndedElsewhere(res.status, data)) {
+        const current = getSession();
+        // Sent with tokens this page has since replaced (a rotation while it was out): try again with
+        // the new ones, for the same user only.
+        if (retry && current && current !== session && String(current.userId) === String(session?.userId)) {
+          return request(path, { method, body, query }, false);
+        }
+        if (current === session) onSessionEnded();
+      }
       throw new ApiError(res.status, data);
     }
     return data;
