@@ -112,7 +112,8 @@ export function createApi({
       const session = getSession();
       if (!session?.refresh_token) throw new Error('no refresh token');
       const tokens = await requestToken({ grant_type: 'refresh_token', refresh_token: session.refresh_token });
-      setSession({ ...session, ...pickTokens(tokens) });
+      // A refresh answer without userId keeps the session's: the account doesn't change.
+      setSession({ ...session, ...pickTokens(tokens), userId: tokens.userId ?? session.userId });
     })().finally(() => {
       refreshing = null;
     });

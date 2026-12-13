@@ -86,6 +86,18 @@ test('request: on a 401 it refreshes the tokens once and retries with the new to
   assert.equal(box.session.refresh_token, 'r2');
 });
 
+test("request: a refresh answer without userId keeps the session's", async () => {
+  const { api, box } = setup(
+    session,
+    () => json(401),
+    () => json(200, { access_token: 'new', refresh_token: 'r2', token_type: 'Bearer' }),
+    () => json(200, { ok: true }),
+  );
+  await api.request('/users/1');
+  assert.equal(box.session.access_token, 'new');
+  assert.equal(box.session.userId, 1);
+});
+
 test('request: a second 401 after the refresh is an error, not another refresh', async () => {
   const { api, calls } = setup(
     session,

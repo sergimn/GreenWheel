@@ -316,18 +316,26 @@ function renderGreeting() {
   el.classList.toggle('hidden', !name);
 }
 
+/**
+ * Keeps a profile that has just loaded, on the session now in use: a token refresh may have replaced the
+ * session object meanwhile, so only a sign-out or another account drops it.
+ * @param {unknown} userId the account the profile was asked for
+ * @param {any} user
+ */
+function storeProfile(userId, user) {
+  const current = state.session;
+  if (!current || String(current.userId) !== String(userId)) return;
+  current.user = user;
+  writeJson(KEYS.session, current);
+  renderGreeting();
+}
+
 // A saved session whose profile could not be loaded when signing in: try again, quietly.
 async function loadMissingProfile() {
   const session = state.session;
   if (!session || session.user) return;
   try {
-    const user = await api.request(`/users/${encodeURIComponent(session.userId)}`);
-    // A token refresh replaces the session object, so only a sign-out or another account drops the profile.
-    const current = state.session;
-    if (!current || String(current.userId) !== String(session.userId)) return;
-    current.user = user;
-    writeJson(KEYS.session, current);
-    renderGreeting();
+    storeProfile(session.userId, await api.request(`/users/${encodeURIComponent(session.userId)}`));
   } catch {
     // not needed for booking
   }
@@ -1772,10 +1780,9 @@ async function importToken() {
   leaveTrip(); // the previous account's booking must not keep polling
   $('#token-input').value = '';
   try {
-    session.user = await api.request(`/users/${encodeURIComponent(session.userId)}`);
-    writeJson(KEYS.session, session);
+    storeProfile(session.userId, await api.request(`/users/${encodeURIComponent(session.userId)}`));
   } catch {
-    session.user = null; // the token may be invalid: the booking view will show errors on use
+    // the token may be invalid: the booking view will show errors on use
   }
   enterBooking();
 }
