@@ -29,6 +29,7 @@ export const MESSAGES = {
     'login.askCodeFirst': 'Primer demana el codi.',
     'login.codeFailed': 'Codi incorrecte o error: {error}',
     'login.failed': "No s'ha pogut entrar: {error}",
+    'login.endedElsewhere': "S'ha tancat la sessió des d'un altre dispositiu. Torna a entrar.",
     'login.missingSecret': 'falta clientSecret a public/config.js',
 
     // index.html: booking form
@@ -248,11 +249,17 @@ export const MESSAGES = {
     'token.reveal': 'Mostra el token',
     'token.copy': 'Copia',
     'token.hide': 'Amaga',
+    'token.devices': 'Altres dispositius',
+    'token.rotateHint':
+      "Canvia el token d'aquest navegador. On s'hagi copiat aquesta sessió, haurà de tornar a entrar.",
+    'token.rotate': 'Tancar sessió a tots els altres dispositius',
     'token.import': 'Importa',
     'token.importHint': "Enganxa una sessió exportada. Substituirà la sessió actual d'aquest navegador.",
     'token.importSubmit': 'Importa i entra',
 
     // token messages
+    'token.rotated': 'Fet. Els altres dispositius ja no poden fer servir el token anterior.',
+    'token.rotateFailed': "No s'ha pogut canviar el token: {error}",
     'token.copied': 'Sessió copiada al porta-retalls.',
     'token.copyFailed': "No s'ha pogut copiar: selecciona el text manualment.",
     'token.invalidJson': 'El text no és JSON vàlid.',
