@@ -32,6 +32,7 @@ export const MESSAGES = {
     'login.missingSecret': 'falta clientSecret a public/config.js',
 
     // index.html: booking form
+    'trip.greeting': 'Hola {name}',
     'trip.defaultHint':
       "Tria l'origen i, si vols, la destinació: escriu una adreça, fes clic al mapa o fes servir la teva ubicació.",
     'trip.origin': 'Origen',

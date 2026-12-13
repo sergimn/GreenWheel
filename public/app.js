@@ -47,6 +47,7 @@ import {
   translatePage,
 } from './lib/i18n.js';
 import {
+  greetingName,
   isFinalStatus,
   isTaxiAssigned,
   normalizeActiveBookings,
@@ -300,9 +301,33 @@ function showLogin() {
 function showBooking() {
   showView('booking');
   setSignedIn(true);
+  renderGreeting();
   renderAlertsButton();
   initMap();
   setTimeout(() => state.map.invalidateSize(), 0);
+}
+
+// "Hola …" from the profile; nothing when it has no name or could not be loaded.
+function renderGreeting() {
+  const name = greetingName(state.session?.user);
+  const el = $('#greeting');
+  el.textContent = name ? t('trip.greeting', { name }) : '';
+  el.classList.toggle('hidden', !name);
+}
+
+// A saved session whose profile could not be loaded when signing in: try again, quietly.
+async function loadMissingProfile() {
+  const session = state.session;
+  if (!session || session.user) return;
+  try {
+    const user = await api.request(`/users/${encodeURIComponent(session.userId)}`);
+    if (state.session !== session) return; // signed out or switched account meanwhile
+    session.user = user;
+    writeJson(KEYS.session, session);
+    renderGreeting();
+  } catch {
+    // not needed for booking
+  }
 }
 
 // After signing in or loading a saved session: follow the stored booking, and look for others.
@@ -1763,6 +1788,7 @@ function setLocale(code) {
   renderVersion();
   if (state.services.length) renderServices();
   renderAlertsButton(); // translatePage reset its title
+  if (state.session) renderGreeting();
 }
 
 // The commit this copy comes from, linked on GitHub. 'dev' when it is not known.
@@ -1895,6 +1921,7 @@ function init() {
   if (saved?.access_token) {
     state.session = saved;
     enterBooking();
+    loadMissingProfile();
   } else {
     showLogin();
   }

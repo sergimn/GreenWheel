@@ -81,6 +81,30 @@ test('signed in: choosing two addresses shows the prices', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Reserva', exact: true })).toBeEnabled();
 });
 
+test('signed in: a profile with no name shows no greeting', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/');
+  await expect(page.locator('#booking-view')).toBeVisible();
+  await expect(page.locator('#map-hint')).toBeVisible();
+  await expect(page.locator('#greeting')).toBeHidden();
+});
+
+test.describe('a profile with a name', () => {
+  // An invented name, with the surname in the same field as the API sends it.
+  test.use({ profile: { id: 42, nom: ' Anna Puig ', cognoms: null } });
+
+  test('signed in: the sidebar greets the user by first name, above the hint', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/');
+    const greeting = page.locator('#greeting');
+    await expect(greeting).toHaveText('Hola Anna');
+    await expect(page.locator('.sidebar > :first-child')).toHaveId('greeting');
+    // Loaded once, then kept with the session.
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('gw-session') || '{}'));
+    expect(saved.user?.nom).toBe(' Anna Puig ');
+  });
+});
+
 test('signed in: the history lists past trips and shows their details', async ({ page }) => {
   await signIn(page);
   await page.goto('/');

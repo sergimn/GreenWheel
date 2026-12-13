@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   FINAL_STATUSES,
   STATUS,
+  greetingName,
   isFinalStatus,
   isTaxiAssigned,
   normalizeActiveBookings,
@@ -302,4 +303,12 @@ test('statusTone: finished is done, both cancels are cancelled, other known code
   assert.equal(statusTone('5'), null);
   assert.equal(statusTone(null), null);
   assert.equal(statusTone(42), null);
+});
+
+test('greetingName: the first word of the profile name, or null with none', () => {
+  assert.equal(greetingName({ nom: 'Anna' }), 'Anna');
+  assert.equal(greetingName({ nom: '  Anna  Puig ', cognoms: null }), 'Anna');
+  for (const user of [null, undefined, {}, { nom: null }, { nom: '   ' }, { nom: 7 }]) {
+    assert.equal(greetingName(user), null);
+  }
 });

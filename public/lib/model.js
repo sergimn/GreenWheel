@@ -218,3 +218,13 @@ export function normalizeHistory(raw) {
 export function pickText(text, locale) {
   return (text && (text[locale] || text.es || text.en)) || '';
 }
+
+/**
+ * GET /users/{id}: the name to greet the user by, or null when the profile has none. `nom` may hold the
+ * whole name (the surnames field, `cognoms`, is often empty), so only its first word is used.
+ * @param {any} user @returns {string | null}
+ */
+export function greetingName(user) {
+  const name = typeof user?.nom === 'string' ? user.nom.trim() : '';
+  return name ? name.split(/\s+/)[0] : null;
+}
