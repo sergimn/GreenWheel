@@ -196,6 +196,11 @@ const api = createApi({
     state.session = session;
     writeJson(KEYS.session, session);
   },
+  onSessionEnded: () => {
+    if (!state.session) return;
+    logout();
+    setError('login-error', t('login.endedElsewhere'));
+  },
 });
 
 /**
@@ -1721,6 +1726,7 @@ async function loadBookingDetail(id) {
 function showTokenView() {
   showView('token');
   $('#token-export').classList.toggle('hidden', !state.session);
+  $('#token-devices').classList.toggle('hidden', !state.session?.refresh_token);
   $('#token-status').textContent = '';
   setError('token-error', '');
   hideRevealedToken();
@@ -1755,6 +1761,25 @@ async function copyToken() {
     $('#token-status').textContent = t('token.copied');
   } catch {
     $('#token-status').textContent = t('token.copyFailed');
+  }
+}
+
+// Refreshing the tokens makes the API revoke the old ones, so any other browser holding a copy of
+// this session is signed out; this one keeps the new tokens.
+async function signOutOtherDevices() {
+  if (!state.session?.refresh_token) return;
+  const btn = $('#token-rotate-btn');
+  btn.disabled = true;
+  setError('token-error', '');
+  $('#token-status').textContent = '';
+  hideRevealedToken(); // a token shown before is no longer valid
+  try {
+    await api.refreshTokens();
+    if (state.session) $('#token-status').textContent = t('token.rotated');
+  } catch (err) {
+    if (state.session) setError('token-error', t('token.rotateFailed', { error: errorText(err) }));
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -1867,6 +1892,7 @@ function init() {
   $('#token-copy-btn').addEventListener('click', copyToken);
   $('#token-hide-btn').addEventListener('click', hideRevealedToken);
   $('#token-import-btn').addEventListener('click', importToken);
+  $('#token-rotate-btn').addEventListener('click', signOutOtherDevices);
 
   // The form has no submit button: typing, Enter and the Cerca buttons each search one field.
   $('#address-form').addEventListener('submit', (/** @type {Event} */ e) => e.preventDefault());

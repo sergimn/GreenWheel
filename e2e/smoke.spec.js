@@ -1370,3 +1370,42 @@ test.describe('on a short screen', () => {
     expect(await popup.evaluate((d) => d.scrollHeight > d.clientHeight)).toBe(true);
   });
 });
+
+test('session: the button signs out other devices by rotating the token', async ({ page }) => {
+  await signIn(page);
+  /** @type {string[]} */
+  const bodies = [];
+  await page.route('**/api/oauth/token**', async (route) => {
+    bodies.push(route.request().postData() || '');
+    await route.fulfill({
+      json: { access_token: 'rotated', refresh_token: 'r2', token_type: 'bearer', userId: SESSION.userId },
+    });
+  });
+  await page.goto('/');
+  await page.locator('#token-btn').click();
+  await page.getByRole('button', { name: 'Tancar sessió a tots els altres dispositius' }).click();
+  await expect(page.locator('#token-status')).toHaveText(
+    'Fet. Els altres dispositius ja no poden fer servir el token anterior.',
+  );
+  expect(bodies).toHaveLength(1);
+  expect(bodies[0]).toContain('grant_type=refresh_token');
+  expect(bodies[0]).toContain(`refresh_token=${SESSION.refresh_token}`);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('gw-session') || 'null'));
+  expect(saved).toMatchObject({ access_token: 'rotated', refresh_token: 'r2', userId: SESSION.userId });
+});
+
+test('session: a token revoked from another device goes back to the login with a note', async ({ page }) => {
+  await signIn(page);
+  await page.route(`**/api/booking/user/${SESSION.userId}/active`, (route) =>
+    route.fulfill({
+      status: 403,
+      json: { errorCode: 'error_206', status: 'FORBIDDEN', message: 'Log in other device' },
+    }),
+  );
+  await page.goto('/');
+  await expect(page.locator('#login-view')).toBeVisible();
+  await expect(page.locator('#login-error')).toHaveText(
+    "S'ha tancat la sessió des d'un altre dispositiu. Torna a entrar.",
+  );
+  expect(await page.evaluate(() => localStorage.getItem('gw-session'))).toBeNull();
+});
