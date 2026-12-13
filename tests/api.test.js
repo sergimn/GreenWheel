@@ -380,3 +380,20 @@ test('request: other errors, a plain 403 included, keep the session', async () =
   for (let i = 0; i < 3; i++) await assert.rejects(api.request('/booking/1'));
   assert.deepEqual(reasons, []);
 });
+
+test('refreshTokens: a 408 or a 429 from the refresh keeps the session', async () => {
+  for (const status of [408, 429]) {
+    const reasons = [];
+    const api = createApi({
+      baseUrl: 'https://api.test/api',
+      clientId: 'app',
+      clientSecret: 'secret',
+      getSession: () => session,
+      setSession: () => {},
+      onSessionEnded: (reason) => reasons.push(reason),
+      fetch: async () => json(status, { error: 'later' }),
+    });
+    await assert.rejects(api.refreshTokens(), { status });
+    assert.deepEqual(reasons, []);
+  }
+});

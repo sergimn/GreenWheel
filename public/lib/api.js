@@ -135,8 +135,10 @@ export function createApi({
       try {
         tokens = await requestToken({ grant_type: 'refresh_token', refresh_token: session.refresh_token });
       } catch (err) {
-        // A 4xx means the refresh token itself was refused; a network error or a 5xx may pass.
-        if (err instanceof ApiError && err.status >= 400 && err.status < 500 && getSession() === session) {
+        // A 400, 401 or 403 means the refresh token itself was refused; a network error, a 408, a 429
+        // or a 5xx may pass.
+        const refused = err instanceof ApiError && [400, 401, 403].includes(err.status);
+        if (refused && getSession() === session) {
           onSessionEnded(isSessionEndedElsewhere(err.status, err.data) ? 'elsewhere' : 'rejected');
         }
         throw err;

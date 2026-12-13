@@ -1400,3 +1400,22 @@ test('session: a token the server no longer accepts stops the polling and shows 
     pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((e) => !expected(e)));
   }
 });
+
+test('session: importing a token the server refuses stays on the login with the note', async ({ page, pageErrors }) => {
+  await page.route(`**/api/users/${SESSION.userId}`, (route) =>
+    route.fulfill({ status: 401, json: { error: 'invalid_token' } }),
+  );
+  try {
+    await page.goto('/');
+    await page.locator('#login-import-btn').click();
+    await page.locator('#token-input').fill(JSON.stringify({ access_token: 'bad', userId: SESSION.userId }));
+    await page.locator('#token-import-btn').click();
+    await expect(page.locator('#login-view')).toBeVisible();
+    await expect(page.locator('#login-error')).toHaveText('La sessió ja no és vàlida. Torna a entrar.');
+    await expect(page.locator('#booking-view')).toBeHidden();
+    expect(await page.evaluate(() => localStorage.getItem('gw-session'))).toBeNull();
+  } finally {
+    const expected = (/** @type {string} */ e) => e.includes('the server responded with a status of 401');
+    pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((e) => !expected(e)));
+  }
+});
