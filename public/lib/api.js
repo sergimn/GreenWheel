@@ -54,7 +54,9 @@ export function randomUid() {
  * @param {string} options.clientSecret
  * @param {() => Session | null} options.getSession
  * @param {(session: Session) => void} options.setSession  called with the new tokens after a refresh
- * @param {() => void} [options.onSessionEnded]  called when the API says another device took over the session
+ * @param {(reason: 'elsewhere' | 'rejected') => void} [options.onSessionEnded]  called when the server stops
+ *   accepting the session: another device took it over ('elsewhere'), or its token was refused and could not
+ *   be refreshed ('rejected')
  * @param {typeof fetch} [options.fetch]
  * @param {() => number} [options.now]
  * @param {() => string} [options.uid]
@@ -133,8 +135,12 @@ export function createApi({
       try {
         tokens = await requestToken({ grant_type: 'refresh_token', refresh_token: session.refresh_token });
       } catch (err) {
-        const ended = err instanceof ApiError && isSessionEndedElsewhere(err.status, err.data);
-        if (ended && getSession() === session) onSessionEnded();
+        // A 400, 401 or 403 means the refresh token itself was refused; a network error, a 408, a 429
+        // or a 5xx may pass.
+        const refused = err instanceof ApiError && [400, 401, 403].includes(err.status);
+        if (refused && getSession() === session) {
+          onSessionEnded(isSessionEndedElsewhere(err.status, err.data) ? 'elsewhere' : 'rejected');
+        }
         throw err;
       }
       setSession({ ...session, ...pickTokens(tokens) });
@@ -146,7 +152,8 @@ export function createApi({
 
   /**
    * An authenticated JSON request. On a 401 the tokens are refreshed once and the request retried.
-   * A 403 error_206 ends the session, unless the tokens were rotated here while it was out.
+   * A 403 error_206 ends the session, unless the tokens were rotated here while it was out, and so
+   * does a 401 that a refresh could not fix.
    * @param {string} path
    * @param {{ method?: string, body?: unknown, query?: Record<string, unknown> }} [options]
    * @returns {Promise<any>} the parsed JSON body, the text when it isn't JSON, or null when empty
@@ -180,8 +187,11 @@ export function createApi({
         if (retry && current && current !== session && String(current.userId) === String(session?.userId)) {
           return request(path, { method, body, query }, false);
         }
-        if (current === session) onSessionEnded();
+        if (current === session) onSessionEnded('elsewhere');
       }
+      // A 401 here comes after a refresh (or with nothing to refresh with): the token is not accepted.
+      // A failed refresh has already reported it.
+      if (res.status === 401 && session && getSession() === session) onSessionEnded('rejected');
       throw new ApiError(res.status, data);
     }
     return data;
