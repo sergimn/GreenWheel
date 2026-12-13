@@ -300,3 +300,112 @@ test('refreshTokens: an error_206 after another session was imported does not en
   assert.equal(box.ended, 0);
   assert.equal(box.session.userId, 2);
 });
+
+test('request: a 401 that a refresh cannot fix ends the session as rejected', async () => {
+  const reasons = [];
+  const box = { session };
+  const replies = [
+    () => json(401, { error: 'invalid_token' }),
+    () => json(400, { error: 'invalid_grant', error_description: 'Invalid refresh token' }),
+  ];
+  const api = createApi({
+    baseUrl: 'https://api.test/api',
+    clientId: 'app',
+    clientSecret: 'secret',
+    getSession: () => box.session,
+    setSession: (s) => (box.session = s),
+    onSessionEnded: (reason) => reasons.push(reason),
+    fetch: async () => replies.shift()(),
+  });
+  await assert.rejects(api.request('/users/1'), { message: 'Invalid refresh token' });
+  assert.deepEqual(reasons, ['rejected']);
+});
+
+test('request: a 401 again after a successful refresh ends the session as rejected', async () => {
+  const reasons = [];
+  const box = { session };
+  const replies = [
+    () => json(401),
+    () => json(200, { access_token: 'new', refresh_token: 'r2', userId: 1 }),
+    () => json(401, { error: 'invalid_token' }),
+  ];
+  const api = createApi({
+    baseUrl: 'https://api.test/api',
+    clientId: 'app',
+    clientSecret: 'secret',
+    getSession: () => box.session,
+    setSession: (s) => (box.session = s),
+    onSessionEnded: (reason) => reasons.push(reason),
+    fetch: async () => replies.shift()(),
+  });
+  await assert.rejects(api.request('/users/1'), { status: 401 });
+  assert.deepEqual(reasons, ['rejected']);
+});
+
+test('request: a 401 with no refresh token ends the session as rejected', async () => {
+  const reasons = [];
+  const box = { session: { ...session, refresh_token: undefined } };
+  const api = createApi({
+    baseUrl: 'https://api.test/api',
+    clientId: 'app',
+    clientSecret: 'secret',
+    getSession: () => box.session,
+    setSession: (s) => (box.session = s),
+    onSessionEnded: (reason) => reasons.push(reason),
+    fetch: async () => json(401),
+  });
+  await assert.rejects(api.request('/users/1'), { status: 401 });
+  assert.deepEqual(reasons, ['rejected']);
+});
+
+test('request: a refresh that fails on the network or a 5xx keeps the session', async () => {
+  for (const failRefresh of [() => Promise.reject(new TypeError('offline')), () => json(503)]) {
+    const reasons = [];
+    const box = { session };
+    const replies = [() => json(401), failRefresh];
+    const api = createApi({
+      baseUrl: 'https://api.test/api',
+      clientId: 'app',
+      clientSecret: 'secret',
+      getSession: () => box.session,
+      setSession: (s) => (box.session = s),
+      onSessionEnded: (reason) => reasons.push(reason),
+      fetch: async () => replies.shift()(),
+    });
+    await assert.rejects(api.request('/users/1'));
+    assert.deepEqual(reasons, []);
+  }
+});
+
+test('request: other errors, a plain 403 included, keep the session', async () => {
+  const reasons = [];
+  const replies = [() => json(403, { message: 'Forbidden' }), () => json(404), () => json(500)];
+  const api = createApi({
+    baseUrl: 'https://api.test/api',
+    clientId: 'app',
+    clientSecret: 'secret',
+    getSession: () => session,
+    setSession: () => {},
+    onSessionEnded: (reason) => reasons.push(reason),
+    fetch: async () => replies.shift()(),
+  });
+  for (let i = 0; i < 3; i++) await assert.rejects(api.request('/booking/1'));
+  assert.deepEqual(reasons, []);
+});
+
+test('refreshTokens: a 408 or a 429 from the refresh keeps the session', async () => {
+  for (const status of [408, 429]) {
+    const reasons = [];
+    const api = createApi({
+      baseUrl: 'https://api.test/api',
+      clientId: 'app',
+      clientSecret: 'secret',
+      getSession: () => session,
+      setSession: () => {},
+      onSessionEnded: (reason) => reasons.push(reason),
+      fetch: async () => json(status, { error: 'later' }),
+    });
+    await assert.rejects(api.refreshTokens(), { status });
+    assert.deepEqual(reasons, []);
+  }
+});

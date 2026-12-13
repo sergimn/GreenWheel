@@ -196,10 +196,21 @@ const api = createApi({
     state.session = session;
     writeJson(KEYS.session, session);
   },
-  onSessionEnded: () => {
+  // The server no longer accepts this session: stop everything that polls and ask to sign in again.
+  onSessionEnded: (reason) => {
     if (!state.session) return;
+    // Another tab of this browser may have refreshed the tokens first: take its new ones instead.
+    const stored = /** @type {Session | null} */ (readJson(KEYS.session));
+    if (
+      stored?.access_token &&
+      stored.access_token !== state.session.access_token &&
+      String(stored.userId) === String(state.session.userId)
+    ) {
+      state.session = stored;
+      return;
+    }
     logout();
-    setError('login-error', t('login.endedElsewhere'));
+    setError('login-error', t(reason === 'elsewhere' ? 'login.endedElsewhere' : 'login.rejected'));
   },
 });
 
@@ -231,6 +242,7 @@ async function finishLogin(tokens) {
   } catch {
     session.user = null; // not needed for booking
   }
+  if (state.session !== session) return; // the server refused the new token: the login is back
   writeJson(KEYS.session, session);
   enterBooking();
 }
@@ -1807,8 +1819,10 @@ async function importToken() {
   try {
     storeProfile(session.userId, await api.request(`/users/${encodeURIComponent(session.userId)}`));
   } catch {
-    // the token may be invalid: the booking view will show errors on use
+    // not needed for booking
   }
+  // The server refused the token: the login is back. (A refresh replaces the session object, same user.)
+  if (String(state.session?.userId) !== String(session.userId)) return;
   enterBooking();
 }
 
