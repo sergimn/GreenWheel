@@ -266,7 +266,8 @@ async function onSmsSend(e) {
 async function onSmsVerify() {
   setError('login-error', '');
   if (!state.smsIdentity) return setError('login-error', t('login.askCodeFirst'));
-  const code = String(new FormData($('#login-sms')).get('code')).trim();
+  // The code field has no name, so the browser keeps no history of past codes
+  const code = /** @type {HTMLInputElement} */ ($('#code-row input')).value.trim();
   try {
     const tokens = await api.requestToken({
       grant_type: 'password',

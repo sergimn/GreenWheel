@@ -19,6 +19,32 @@ test('signed out: the login screen loads in Catalan', async ({ page }) => {
   await expect(page.locator('html')).toHaveAttribute('lang', 'ca');
 });
 
+test('login by SMS: the code goes out as the password, and its field gives the browser no name to save it under', async ({
+  page,
+}) => {
+  await page.route('**/api/oauth/deviceNumber**', (route) => route.fulfill({ status: 200, body: '' }));
+  /** @type {string[]} */
+  const bodies = [];
+  await page.route('**/api/oauth/token**', (route) => {
+    bodies.push(route.request().postData() || '');
+    return route.fulfill({ status: 400, json: { error: 'invalid_grant' } });
+  });
+  await page.goto('/');
+  await page.getByLabel('Telèfon').fill('600000000');
+  await page.getByRole('button', { name: 'Envia codi' }).click();
+  const code = page.getByLabel('Codi rebut');
+  await expect(code).toBeVisible();
+  await expect(code).toHaveAttribute('autocomplete', 'one-time-code');
+  await expect(code).toHaveAttribute('inputmode', 'numeric');
+  await expect(code).not.toHaveAttribute('name');
+  await expect(code).not.toHaveAttribute('id');
+  await code.fill('1234');
+  await page.locator('#verify-sms-btn').click();
+  await expect.poll(() => bodies.length).toBe(1);
+  expect(bodies[0]).toContain('password=1234');
+  expect(bodies[0]).toContain('username=');
+});
+
 test.describe('a copy built from a commit', () => {
   test.use({ version: '0123456789abcdef0123456789abcdef01234567' });
 

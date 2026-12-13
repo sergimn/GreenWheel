@@ -76,7 +76,8 @@
         <button type="submit" data-i18n="login.sendCode">Envia codi</button>
         <label class="hidden" id="code-row"
           ><span data-i18n="login.code">Codi rebut</span>
-          <input name="code" inputmode="numeric" autocomplete="one-time-code" />
+          <!-- No name or id: Firefox and Chrome key their saved form entries on those, so past codes are never offered again -->
+          <input inputmode="numeric" autocomplete="one-time-code" />
         </label>
         <button type="button" id="verify-sms-btn" class="hidden" data-i18n="login.submit">Entra</button>
       </form>
