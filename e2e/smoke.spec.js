@@ -81,6 +81,60 @@ test('signed in: choosing two addresses shows the prices', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Reserva', exact: true })).toBeEnabled();
 });
 
+test('signed in: a profile with no name shows no greeting', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/');
+  await expect(page.locator('#booking-view')).toBeVisible();
+  await expect(page.locator('#map-hint')).toBeVisible();
+  await expect(page.locator('#greeting')).toBeHidden();
+});
+
+test.describe('a profile with a name', () => {
+  // An invented name, with the surname in the same field as the API sends it.
+  test.use({ profile: { id: 42, nom: ' Anna Puig ', cognoms: null } });
+
+  test('signed in: the sidebar greets the user by first name, above the hint', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/');
+    const greeting = page.locator('#greeting');
+    await expect(greeting).toHaveText('Hola Anna');
+    await expect(page.locator('.sidebar > :first-child')).toHaveId('greeting');
+    // Loaded once, then kept with the session.
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('gw-session') || '{}'));
+    expect(saved.user?.nom).toBe(' Anna Puig ');
+  });
+
+  test('signed in: an expired token is refreshed and the greeting still shows', async ({ page }) => {
+    await signIn(page);
+    // Every request with the stored token answers 401 until the refresh, as for a session saved yesterday.
+    await page.route('https://booking.taxiecologic.com/**', (route) => {
+      const req = route.request();
+      if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/oauth/token') {
+        return route.fulfill({
+          json: { access_token: 'fresh-token', refresh_token: 'r2', token_type: 'bearer', userId: SESSION.userId },
+        });
+      }
+      if (req.headers().authorization === `Bearer ${SESSION.access_token}`)
+        return route.fulfill({ status: 401, json: {} });
+      return route.fallback();
+    });
+    await page.goto('/');
+    await expect(page.locator('#greeting')).toHaveText('Hola Anna');
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('gw-session') || '{}'));
+    expect(saved.access_token).toBe('fresh-token');
+    expect(saved.user?.nom).toBe(' Anna Puig ');
+  });
+
+  test('signed in: signing out clears the greeting', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/');
+    await expect(page.locator('#greeting')).toHaveText('Hola Anna');
+    await page.locator('#logout-btn').click();
+    await expect(page.locator('#login-view')).toBeVisible();
+    await expect(page.locator('#greeting')).toHaveText('');
+  });
+});
+
 test('signed in: the history lists past trips and shows their details', async ({ page }) => {
   await signIn(page);
   await page.goto('/');

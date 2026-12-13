@@ -148,6 +148,8 @@ const PLACES = {
 export const test = base.extend({
   // What GET /booking/user/{id}/active answers. Set it with test.use({ activeBookings: [...] }).
   activeBookings: [[], { option: true }],
+  // What GET /users/{id} answers: the profile. Set it with test.use({ profile: {...} }).
+  profile: [{ id: 42 }, { option: true }],
   // What public/version.js sets, in place of the file generated from git. Set it with test.use({ version }).
   version: ['dev', { option: true }],
   // Requests to the taxi API (or GitHub's, outside a preview) that the tests did not expect, so a test can assert there were none.
@@ -162,7 +164,7 @@ export const test = base.extend({
     page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
     await use(errors);
   },
-  page: async ({ page, unexpected, activeBookings, version }, use) => {
+  page: async ({ page, unexpected, activeBookings, profile, version }, use) => {
     await page.route('**/*', async (route) => {
       const url = new URL(route.request().url());
       if (url.host === 'greenwheel.test') {
@@ -219,7 +221,7 @@ export const test = base.extend({
         for (const b of [API.active, API.phoneBooking, API.assignedBooking]) {
           if (method === 'GET' && path === `/booking/${b.id}`) return route.fulfill({ json: b });
         }
-        if (method === 'GET' && path === `/users/${SESSION.userId}`) return route.fulfill({ json: { id: 42 } });
+        if (method === 'GET' && path === `/users/${SESSION.userId}`) return route.fulfill({ json: profile });
         unexpected.push(`${method} ${path}`);
         return route.fulfill({ status: 500, json: { error: 'not mocked in e2e/fixtures.js' } });
       }

@@ -210,6 +210,13 @@ button.primary {
   border-left: 1px solid var(--border);
 }
 
+/* "Hola …" at the top of the sidebar, from the user's profile. */
+.greeting {
+  margin: 0 0 8px;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
 .hint,
 .status {
   color: var(--muted);

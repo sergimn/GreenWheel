@@ -47,6 +47,7 @@ import {
   translatePage,
 } from './lib/i18n.js';
 import {
+  greetingName,
   isFinalStatus,
   isTaxiAssigned,
   normalizeActiveBookings,
@@ -302,6 +303,7 @@ function logout() {
   forgetConfirmChoices();
   state.session = null;
   removeItem(KEYS.session);
+  renderGreeting(); // the next account must not see this one's name, even for a moment
   showAlertsNote('');
   showLogin();
 }
@@ -317,9 +319,43 @@ function showLogin() {
 function showBooking() {
   showView('booking');
   setSignedIn(true);
+  renderGreeting();
   renderAlertsButton();
   initMap();
   setTimeout(() => state.map.invalidateSize(), 0);
+}
+
+// "Hola …" from the profile; nothing when it has no name or could not be loaded.
+function renderGreeting() {
+  const name = greetingName(state.session?.user);
+  const el = $('#greeting');
+  el.textContent = name ? t('trip.greeting', { name }) : '';
+  el.classList.toggle('hidden', !name);
+}
+
+/**
+ * Keeps a profile that has just loaded, on the session now in use: a token refresh may have replaced the
+ * session object meanwhile, so only a sign-out or another account drops it.
+ * @param {unknown} userId the account the profile was asked for
+ * @param {any} user
+ */
+function storeProfile(userId, user) {
+  const current = state.session;
+  if (!current || String(current.userId) !== String(userId)) return;
+  current.user = user;
+  writeJson(KEYS.session, current);
+  renderGreeting();
+}
+
+// A saved session whose profile could not be loaded when signing in: try again, quietly.
+async function loadMissingProfile() {
+  const session = state.session;
+  if (!session || session.user) return;
+  try {
+    storeProfile(session.userId, await api.request(`/users/${encodeURIComponent(session.userId)}`));
+  } catch {
+    // not needed for booking
+  }
 }
 
 // After signing in or loading a saved session: follow the stored booking, and look for others.
@@ -1777,15 +1813,16 @@ async function importToken() {
   forgetConfirmChoices(); // nor the address texts it typed
   state.session = session;
   writeJson(KEYS.session, session);
+  renderGreeting(); // nor its name, while this account's profile loads
   leaveTrip(); // the previous account's booking must not keep polling
   $('#token-input').value = '';
   try {
-    session.user = await api.request(`/users/${encodeURIComponent(session.userId)}`);
-    writeJson(KEYS.session, session);
+    storeProfile(session.userId, await api.request(`/users/${encodeURIComponent(session.userId)}`));
   } catch {
-    session.user = null; // not needed for booking
+    // not needed for booking
   }
-  if (state.session !== session) return; // the server refused the token: the login is back
+  // The server refused the token: the login is back. (A refresh replaces the session object, same user.)
+  if (String(state.session?.userId) !== String(session.userId)) return;
   enterBooking();
 }
 
@@ -1801,6 +1838,7 @@ function setLocale(code) {
   renderVersion();
   if (state.services.length) renderServices();
   renderAlertsButton(); // translatePage reset its title
+  if (state.session) renderGreeting();
 }
 
 // The commit this copy comes from, linked on GitHub. 'dev' when it is not known.
@@ -1934,6 +1972,7 @@ function init() {
   if (saved?.access_token) {
     state.session = saved;
     enterBooking();
+    loadMissingProfile();
   } else {
     showLogin();
   }
