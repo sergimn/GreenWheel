@@ -308,6 +308,8 @@ test('statusTone: finished is done, both cancels are cancelled, other known code
 test('greetingName: the first word of the profile name, or null with none', () => {
   assert.equal(greetingName({ nom: 'Anna' }), 'Anna');
   assert.equal(greetingName({ nom: '  Anna  Puig ', cognoms: null }), 'Anna');
+  assert.equal(greetingName({ nom: 'Anna Puig', cognoms: '  ' }), 'Anna');
+  assert.equal(greetingName({ nom: ' Maria  Dolors ', cognoms: 'Puig Serra' }), 'Maria Dolors');
   for (const user of [null, undefined, {}, { nom: null }, { nom: '   ' }, { nom: 7 }]) {
     assert.equal(greetingName(user), null);
   }

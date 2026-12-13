@@ -32,7 +32,6 @@ export const MESSAGES = {
     'login.missingSecret': 'falta clientSecret a public/config.js',
 
     // index.html: booking form
-    'trip.greeting': 'Hola {name}',
     'trip.defaultHint':
       "Tria l'origen i, si vols, la destinació: escriu una adreça, fes clic al mapa o fes servir la teva ubicació.",
     'trip.origin': 'Origen',
@@ -45,6 +44,8 @@ export const MESSAGES = {
     'trip.book': 'Reserva',
     'trip.cancel': 'Cancel·la la reserva',
 
+    // the greeting at the top of the sidebar, from the profile
+    'trip.greeting': 'Hola {name}',
     // map and address search
     'map.findingAddress': "Buscant l'adreça…",
     'map.pointChosen': 'Punt seleccionat. Pots arrossegar el marcador per ajustar-lo.',

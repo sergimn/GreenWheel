@@ -220,11 +220,14 @@ export function pickText(text, locale) {
 }
 
 /**
- * GET /users/{id}: the name to greet the user by, or null when the profile has none. `nom` may hold the
- * whole name (the surnames field, `cognoms`, is often empty), so only its first word is used.
+ * GET /users/{id}: the name to greet the user by, or null when the profile has none. With the surnames
+ * in `cognoms`, `nom` is the given name, kept whole ("Maria Dolors"). With `cognoms` empty, as is common,
+ * `nom` may hold the whole name, so only its first word is used.
  * @param {any} user @returns {string | null}
  */
 export function greetingName(user) {
-  const name = typeof user?.nom === 'string' ? user.nom.trim() : '';
-  return name ? name.split(/\s+/)[0] : null;
+  const name = typeof user?.nom === 'string' ? user.nom.trim().replace(/\s+/g, ' ') : '';
+  if (!name) return null;
+  const hasSurnames = typeof user.cognoms === 'string' && user.cognoms.trim() !== '';
+  return hasSurnames ? name : name.split(' ')[0];
 }

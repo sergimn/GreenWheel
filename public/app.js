@@ -286,6 +286,7 @@ function logout() {
   forgetConfirmChoices();
   state.session = null;
   removeItem(KEYS.session);
+  renderGreeting(); // the next account must not see this one's name, even for a moment
   showAlertsNote('');
   showLogin();
 }
@@ -321,9 +322,11 @@ async function loadMissingProfile() {
   if (!session || session.user) return;
   try {
     const user = await api.request(`/users/${encodeURIComponent(session.userId)}`);
-    if (state.session !== session) return; // signed out or switched account meanwhile
-    session.user = user;
-    writeJson(KEYS.session, session);
+    // A token refresh replaces the session object, so only a sign-out or another account drops the profile.
+    const current = state.session;
+    if (!current || String(current.userId) !== String(session.userId)) return;
+    current.user = user;
+    writeJson(KEYS.session, current);
     renderGreeting();
   } catch {
     // not needed for booking
@@ -1765,6 +1768,7 @@ async function importToken() {
   forgetConfirmChoices(); // nor the address texts it typed
   state.session = session;
   writeJson(KEYS.session, session);
+  renderGreeting(); // nor its name, while this account's profile loads
   leaveTrip(); // the previous account's booking must not keep polling
   $('#token-input').value = '';
   try {
