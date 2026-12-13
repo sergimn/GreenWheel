@@ -250,6 +250,8 @@ async function finishLogin(tokens) {
 /** @param {SubmitEvent} e */
 async function onSmsSend(e) {
   e.preventDefault();
+  // Enter in the code field submits this form too: there it means Entra, not a new SMS
+  if (document.activeElement === $('#code-row input')) return onSmsVerify();
   setError('login-error', '');
   const f = new FormData(/** @type {HTMLFormElement} */ (e.target));
   const prefix = String(f.get('prefix')).trim();

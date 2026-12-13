@@ -45,6 +45,30 @@ test('login by SMS: the code goes out as the password, and its field gives the b
   expect(bodies[0]).toContain('username=');
 });
 
+test('login by SMS: Enter in the code field signs in instead of sending another SMS', async ({ page }) => {
+  let smsSent = 0;
+  await page.route('**/api/oauth/deviceNumber**', (route) => {
+    smsSent += 1;
+    return route.fulfill({ status: 200, body: '' });
+  });
+  /** @type {string[]} */
+  const bodies = [];
+  await page.route('**/api/oauth/token**', (route) => {
+    bodies.push(route.request().postData() || '');
+    return route.fulfill({ status: 400, json: { error: 'invalid_grant' } });
+  });
+  await page.goto('/');
+  await page.getByLabel('Telèfon').fill('600000000');
+  await page.getByLabel('Telèfon').press('Enter');
+  const code = page.getByLabel('Codi rebut');
+  await expect(code).toBeVisible();
+  await code.fill('1234');
+  await code.press('Enter');
+  await expect.poll(() => bodies.length).toBe(1);
+  expect(bodies[0]).toContain('password=1234');
+  expect(smsSent).toBe(1);
+});
+
 test.describe('a copy built from a commit', () => {
   test.use({ version: '0123456789abcdef0123456789abcdef01234567' });
 
