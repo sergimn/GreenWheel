@@ -1186,16 +1186,18 @@ test('booking: a point picked or moved on the map is suggested by its street, nu
       address: { amenity: 'Ajuntament', house_number: '1', road: 'Plaça de la Vila', town: 'el Prat de Llobregat' },
     },
     {
-      name: 'Font',
-      display_name: 'Font, Carrer Major, Begues, Baix Llobregat, Barcelona, Espanya',
-      address: { amenity: 'Font', road: 'Carrer Major', village: 'Begues', municipality: 'Baix Llobregat' },
+      name: 'Carrer Major',
+      display_name: 'Carrer Major, Begues, Baix Llobregat, Barcelona, Espanya',
+      address: { road: 'Carrer Major', village: 'Begues', municipality: 'Baix Llobregat' },
     },
   ];
   let lookups = 0;
   await page.route(
     (url) => url.host === 'nominatim.openstreetmap.org' && url.pathname === '/reverse',
     (route) => {
-      expect(new URL(route.request().url()).searchParams.get('addressdetails')).toBe('1');
+      const asked = new URL(route.request().url()).searchParams;
+      expect(asked.get('addressdetails')).toBe('1');
+      expect(asked.get('layer')).toBe('address');
       return route.fulfill({ json: answers[Math.min(lookups++, 1)] });
     },
   );

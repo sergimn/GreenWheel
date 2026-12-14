@@ -120,13 +120,14 @@ test('nominatimSearchUrl: encodes the query and prefers the Barcelona viewbox', 
   assert.equal(url.searchParams.get('bounded'), '0');
 });
 
-test('nominatim URLs ask for the address in parts', () => {
+test('nominatim URLs ask for the address in parts, and a map point for addresses only', () => {
   assert.equal(new URL(nominatimSearchUrl('sant pau')).searchParams.get('addressdetails'), '1');
   const url = new URL(nominatimReverseUrl(41.379, 2.1404));
   assert.equal(url.origin + url.pathname, 'https://nominatim.openstreetmap.org/reverse');
   assert.deepEqual(Object.fromEntries(url.searchParams), {
     format: 'json',
     addressdetails: '1',
+    layer: 'address',
     lat: '41.379',
     lon: '2.1404',
   });
