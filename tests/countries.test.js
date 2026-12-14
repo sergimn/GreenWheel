@@ -11,7 +11,7 @@ test('countryList: every country once, with a calling code and a Catalan name', 
     assert.match(c.iso, /^[A-Z]{2}$/);
     assert.match(c.prefix, /^[1-9]\d{0,2}$/, `${c.iso} has prefix ${c.prefix}`);
     assert.notEqual(c.name, c.iso, `${c.iso} has no name`);
-    assert.equal(c.label, `${c.name} (+${c.prefix})`);
+    assert.equal(c.label, `${c.flag} ${c.name} (+${c.prefix})`);
   }
 });
 
@@ -21,7 +21,13 @@ test('countryList: Spain leads the frequent countries', () => {
     frequent.map((c) => c.iso),
     FREQUENT_COUNTRIES,
   );
-  assert.deepEqual(frequent[0], { iso: 'ES', prefix: '34', name: 'Espanya', label: 'Espanya (+34)' });
+  assert.deepEqual(frequent[0], {
+    iso: 'ES',
+    prefix: '34',
+    name: 'Espanya',
+    flag: '🇪🇸',
+    label: '🇪🇸 Espanya (+34)',
+  });
 });
 
 test('countryList: the rest are in Catalan alphabetical order, accents included', () => {

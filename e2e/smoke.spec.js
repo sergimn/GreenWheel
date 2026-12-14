@@ -31,8 +31,8 @@ test('login by SMS: every country is offered by its Catalan name, and the one ch
   await page.goto('/');
   const country = page.getByLabel('País');
   await expect(country.locator('option')).toHaveCount(245);
-  await expect(country.locator('option:checked')).toHaveText('Espanya (+34)');
-  await country.selectOption({ label: 'Alemanya (+49)' });
+  await expect(country.locator('option:checked')).toHaveText('🇪🇸 Espanya (+34)');
+  await country.selectOption({ label: '🇩🇪 Alemanya (+49)' });
   await page.getByLabel('Telèfon').fill('600000000');
   await page.getByRole('button', { name: 'Envia codi' }).click();
   await expect(page.getByLabel('Codi rebut')).toBeVisible();
@@ -40,7 +40,7 @@ test('login by SMS: every country is offered by its Catalan name, and the one ch
   expect(sent[0]).toMatchObject({ prefix: '49', deviceNumber: '600000000' });
   // Another language renames the list and keeps the country chosen
   await page.locator('#lang-select').selectOption('en');
-  await expect(country.locator('option:checked')).toHaveText('Germany (+49)');
+  await expect(country.locator('option:checked')).toHaveText('🇩🇪 Germany (+49)');
 });
 
 test('login by SMS: the code goes out as the password, and its field gives the browser no name to save it under', async ({

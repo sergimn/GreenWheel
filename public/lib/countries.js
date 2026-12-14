@@ -258,7 +258,8 @@ export const FREQUENT_COUNTRIES = ['ES', 'AD', 'FR', 'PT'];
  * @property {string} iso ISO 3166 code
  * @property {string} prefix calling code, digits only
  * @property {string} name in the locale asked for
- * @property {string} label what the list shows: "Espanya (+34)". The name leads, so typing it finds the country.
+ * @property {string} flag the flag emoji (two regional indicator letters; drawn as the letters where there are no flag emojis)
+ * @property {string} label what the list shows: "🇪🇸 Espanya (+34)"
  */
 
 /**
@@ -280,7 +281,9 @@ export function countryList(locale) {
   /** @type {(iso: string, prefix: string) => Country} */
   const country = (iso, prefix) => {
     const name = nameOf(iso);
-    return { iso, prefix, name, label: `${name} (+${prefix})` };
+    // The regional indicator letters sit at the same distance from A as the code's own letters
+    const flag = String.fromCodePoint(...[...iso].map((letter) => 0x1f1e6 + letter.charCodeAt(0) - 65));
+    return { iso, prefix, name, flag, label: `${flag} ${name} (+${prefix})` };
   };
   /** @type {Record<string, string>} */
   const codes = CALLING_CODES;
