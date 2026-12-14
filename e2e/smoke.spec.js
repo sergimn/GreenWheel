@@ -51,7 +51,8 @@ test('login by SMS: the common countries show at once, every other one follows, 
   await expect(country.locator('option').last()).toBeDisabled();
   await country.selectOption({ label: '🇫🇷 França (+33)' });
   release();
-  await expect(country.locator('option')).toHaveCount(245);
+  // Every country the data file holds: over 240, however many a later version lists
+  await expect.poll(() => country.locator('option').count()).toBeGreaterThan(240);
   // The country chosen while the rest loaded stays chosen
   await expect(country.locator('option:checked')).toHaveText('🇫🇷 França (+33)');
   await country.selectOption({ label: '🇩🇪 Alemanya (+49)' });

@@ -197,7 +197,10 @@ export const test = base.extend({
       // for, or its SRI hash fails.
       if (url.host === 'unpkg.com') {
         const m = url.pathname.match(/^\/(leaflet|libphonenumber-js)@([\d.]+)\/(.+)$/);
-        if (!m || (m[1] === 'leaflet' ? !m[3].startsWith('dist/') : m[3] !== 'metadata.min.json')) return route.abort();
+        if (!m || (m[1] === 'leaflet' ? !m[3].startsWith('dist/') : m[3] !== 'metadata.min.json')) {
+          unexpected.push(`unpkg ${url.pathname}`);
+          return route.abort();
+        }
         const dir = join(ROOT, 'node_modules', m[1]);
         const { version } = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
         expect(m[2], `package.json devDependency ${m[1]} must match the version the page loads`).toBe(version);

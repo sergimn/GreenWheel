@@ -1891,7 +1891,9 @@ async function loadCountries() {
   /** @type {Record<string, string> | null} */
   let codes = null;
   try {
-    const res = await fetch(METADATA_URL, { integrity: METADATA_INTEGRITY, signal: load.signal });
+    // Given up after 20 seconds, so a stalled connection ends as a failure instead of loading forever
+    const signal = AbortSignal.any([load.signal, AbortSignal.timeout(20_000)]);
+    const res = await fetch(METADATA_URL, { integrity: METADATA_INTEGRITY, signal, referrerPolicy: 'no-referrer' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     codes = callingCodes(await res.json());
   } catch {

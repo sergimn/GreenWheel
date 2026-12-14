@@ -80,3 +80,17 @@ test('countryList: names follow the locale, and an unknown locale still gives a 
   assert.equal(countryList('en').frequent[0].name, 'Spain');
   assert.equal(countryList('not a locale', CODES).others.length, Object.keys(CODES).length - 4);
 });
+
+test('index.html: the countries written there are the frequent ones, as countryList labels them in Catalan', () => {
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const select = html.match(/<select name="prefix"[^>]*>([\s\S]*?)<\/select>/)?.[1] ?? '';
+  const written = [...select.matchAll(/<option value="(\d+)" data-iso="([A-Z]{2})"( selected)?>([^<]*)<\/option>/g)];
+  assert.deepEqual(
+    written.map(([, prefix, iso, , label]) => ({ prefix, iso, label })),
+    countryList('ca').frequent.map(({ prefix, iso, label }) => ({ prefix, iso, label })),
+  );
+  assert.deepEqual(
+    written.map(([, , , selected]) => Boolean(selected)),
+    [true, false, false, false],
+  );
+});
