@@ -24,6 +24,11 @@
       "description": "The leaflet devDependency only feeds the smoke tests the same file index.html loads from unpkg, with an SRI hash. Renovate can't update that URL and hash, so bump all three by hand together.",
       "matchPackageNames": ["leaflet"],
       "enabled": false
+    },
+    {
+      "description": "The libphonenumber-js devDependency only feeds the tests the same metadata.min.json the login fetches from unpkg, with an SRI hash (public/lib/countries.js). Renovate can't update that URL and hash, so bump all three by hand together.",
+      "matchPackageNames": ["libphonenumber-js"],
+      "enabled": false
     }
   ]
 }

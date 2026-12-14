@@ -19,6 +19,106 @@ test('signed out: the login screen loads in Catalan', async ({ page }) => {
   await expect(page.locator('html')).toHaveAttribute('lang', 'ca');
 });
 
+const COUNTRY_DATA = '**/libphonenumber-js@*/metadata.min.json';
+
+test('login by SMS: the common countries show at once, every other one follows, and the one chosen sets the prefix sent', async ({
+  page,
+}) => {
+  /** @type {any[]} */
+  const sent = [];
+  await page.route('**/api/oauth/deviceNumber**', (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, body: '' });
+  });
+  // The country data is held back until the test lets it through
+  /** @type {() => void} */
+  let release = () => {};
+  const held = new Promise((resolve) => (release = () => resolve(null)));
+  await page.route(COUNTRY_DATA, async (route) => {
+    await held;
+    return route.fallback();
+  });
+  await page.goto('/');
+  const country = page.locator('#login-sms select[name="prefix"]');
+  await expect(page.getByLabel('País')).toHaveCount(1);
+  await expect(country.locator('option')).toHaveText([
+    '🇪🇸 Espanya (+34)',
+    '🇦🇩 Andorra (+376)',
+    '🇫🇷 França (+33)',
+    '🇵🇹 Portugal (+351)',
+    'Carregant més països…',
+  ]);
+  await expect(country.locator('option').last()).toBeDisabled();
+  await country.selectOption({ label: '🇫🇷 França (+33)' });
+  release();
+  // Every country the data file holds: over 240, however many a later version lists
+  await expect.poll(() => country.locator('option').count()).toBeGreaterThan(240);
+  // The country chosen while the rest loaded stays chosen
+  await expect(country.locator('option:checked')).toHaveText('🇫🇷 França (+33)');
+  await country.selectOption({ label: '🇩🇪 Alemanya (+49)' });
+  await page.getByLabel('Telèfon').fill('600000000');
+  await page.getByRole('button', { name: 'Envia codi' }).click();
+  await expect(page.getByLabel('Codi rebut')).toBeVisible();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ prefix: '49', deviceNumber: '600000000' });
+  // Another language renames the list and keeps the country chosen
+  await page.locator('#lang-select').selectOption('en');
+  await expect(country.locator('option:checked')).toHaveText('🇩🇪 Germany (+49)');
+});
+
+test('login by SMS: when the other countries cannot be loaded, the common ones still work', async ({
+  page,
+  pageErrors,
+}) => {
+  // Not the file the page pinned: the browser refuses it
+  await page.route(COUNTRY_DATA, (route) =>
+    route.fulfill({ json: { country_calling_codes: { 99: ['ZZ'] } }, headers: { 'access-control-allow-origin': '*' } }),
+  );
+  await page.goto('/');
+  const country = page.locator('#login-sms select[name="prefix"]');
+  await expect(country.locator('option')).toHaveText([
+    '🇪🇸 Espanya (+34)',
+    '🇦🇩 Andorra (+376)',
+    '🇫🇷 França (+33)',
+    '🇵🇹 Portugal (+351)',
+    'No s’han pogut carregar més països',
+  ]);
+  await expect(country.locator('option:checked')).toHaveText('🇪🇸 Espanya (+34)');
+  // The browser says why it refused the file, and nothing else went wrong
+  expect(pageErrors.length).toBeGreaterThan(0);
+  for (const error of pageErrors) expect(error).toContain('integrity');
+  pageErrors.length = 0;
+});
+
+test('login: signing in while the other countries load drops the download', async ({ page, pageErrors }) => {
+  await page.route(COUNTRY_DATA, () => {}); // never answered
+  /** @type {string[]} */
+  const dropped = [];
+  page.on('requestfailed', (req) => dropped.push(`${new URL(req.url()).pathname} ${req.failure()?.errorText}`));
+  await page.route('**/api/oauth/deviceNumber**', (route) => route.fulfill({ status: 200, body: '' }));
+  await page.route('**/api/oauth/token**', (route) => route.fulfill({ json: SESSION }));
+  await page.goto('/');
+  await expect(page.locator('#login-sms option').last()).toHaveText('Carregant més països…');
+  await page.getByLabel('Telèfon').fill('600000000');
+  await page.getByRole('button', { name: 'Envia codi' }).click();
+  await page.getByLabel('Codi rebut').fill('1234');
+  await page.getByLabel('Codi rebut').press('Enter');
+  await expect(page.locator('#login-view')).toBeHidden();
+  await expect.poll(() => dropped).toEqual([expect.stringMatching(/metadata\.min\.json net::ERR_ABORTED$/)]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('signed in: the country data is never asked for', async ({ page }) => {
+  /** @type {string[]} */
+  const asked = [];
+  page.on('request', (req) => req.url().includes('libphonenumber') && asked.push(req.url()));
+  await signIn(page);
+  await page.goto('/');
+  await expect(page.locator('#login-view')).toBeHidden();
+  await expect(page.locator('#history-btn')).toBeVisible();
+  expect(asked).toEqual([]);
+});
+
 test('login by SMS: the code goes out as the password, and its field gives the browser no name to save it under', async ({
   page,
 }) => {

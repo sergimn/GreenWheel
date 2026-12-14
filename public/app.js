@@ -16,6 +16,7 @@ import {
   suggestFor,
   tripKey,
 } from './lib/confirm.js';
+import { callingCodes, countryList, METADATA_INTEGRITY, METADATA_URL } from './lib/countries.js';
 import {
   escapeHtml,
   exportableSession,
@@ -315,11 +316,13 @@ function logout() {
 
 function showLogin() {
   showView('login');
+  void loadCountries();
   setSignedIn(false);
   renderAlertsButton();
 }
 
 function showBooking() {
+  stopLoadingCountries();
   showView('booking');
   setSignedIn(true);
   renderGreeting();
@@ -1838,10 +1841,75 @@ function setLocale(code) {
   document.documentElement.lang = code;
   $('#lang-select').value = code;
   translatePage(document);
+  renderCountries();
   renderVersion();
   if (state.services.length) renderServices();
   renderAlertsButton(); // translatePage reset its title
   if (state.session) renderGreeting();
+}
+
+// The SMS login's country list, named in the current language. The country chosen stays chosen.
+// The common countries are there at once. The others follow when their calling codes have loaded, and
+// until then a line under the common ones says they are loading, or that they could not be.
+function renderCountries() {
+  const select = /** @type {HTMLSelectElement} */ ($('#login-sms select[name="prefix"]'));
+  const chosen = select.selectedOptions[0]?.dataset.iso;
+  const { frequent, others } = countryList(getLocale(), countries.codes);
+  const option = (/** @type {import('./lib/countries.js').Country} */ c) => {
+    const o = new Option(c.label, c.prefix);
+    o.dataset.iso = c.iso;
+    return o;
+  };
+  /** @type {HTMLElement[]} */
+  let rest = others.map(option);
+  if (!countries.codes && (countries.loading || countries.failed)) {
+    const note = new Option(t(countries.failed ? 'login.countriesFailed' : 'login.countriesLoading'), '');
+    note.disabled = true;
+    rest = [note];
+  }
+  select.replaceChildren(...frequent.map(option), ...(rest.length ? [document.createElement('hr')] : []), ...rest);
+  const again = [...select.options].find((o) => o.dataset.iso === chosen);
+  (again ?? select.options[0]).selected = true;
+}
+
+// Every country's calling code, fetched once, and only while the login is on screen.
+const countries = {
+  /** @type {Record<string, string> | null} */
+  codes: null,
+  /** @type {AbortController | null} the fetch under way */
+  loading: null,
+  failed: false,
+};
+
+// Called when the login shows. After a failure, the next time the login shows tries again.
+async function loadCountries() {
+  if (countries.codes || countries.loading) return;
+  const load = new AbortController();
+  countries.loading = load;
+  countries.failed = false;
+  renderCountries();
+  /** @type {Record<string, string> | null} */
+  let codes = null;
+  try {
+    // Given up after 20 seconds, so a stalled connection ends as a failure instead of loading forever
+    const signal = AbortSignal.any([load.signal, AbortSignal.timeout(20_000)]);
+    const res = await fetch(METADATA_URL, { integrity: METADATA_INTEGRITY, signal, referrerPolicy: 'no-referrer' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    codes = callingCodes(await res.json());
+  } catch {
+    // Stopped, offline, or not the file expected: the common countries stay
+  }
+  if (countries.loading !== load) return; // stopped: the user signed in meanwhile
+  countries.loading = null;
+  countries.codes = codes;
+  countries.failed = !codes;
+  renderCountries();
+}
+
+// Called on signing in: the list is not needed any more, so a download under way is dropped.
+function stopLoadingCountries() {
+  countries.loading?.abort();
+  countries.loading = null;
 }
 
 // The commit this copy comes from, linked on GitHub. 'dev' when it is not known.

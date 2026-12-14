@@ -52,16 +52,17 @@
 
       <form id="login-sms" class="form">
         <div class="phone-row">
-          <label class="country"
+          <label
             ><span data-i18n="login.country">País</span>
+            <!-- The most common countries. On the login, app.js loads every other one after them (lib/countries.js) -->
             <select name="prefix" required>
-              <option value="34" selected>🇪🇸 +34</option>
-              <option value="351">🇵🇹 +351</option>
-              <option value="376">🇦🇩 +376</option>
-              <option value="33">🇫🇷 +33</option>
+              <option value="34" data-iso="ES" selected>🇪🇸 Espanya (+34)</option>
+              <option value="376" data-iso="AD">🇦🇩 Andorra (+376)</option>
+              <option value="33" data-iso="FR">🇫🇷 França (+33)</option>
+              <option value="351" data-iso="PT">🇵🇹 Portugal (+351)</option>
             </select>
           </label>
-          <label class="grow"
+          <label
             ><span data-i18n="login.phone">Telèfon</span>
             <input
               name="phone"

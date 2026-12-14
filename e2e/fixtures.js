@@ -11,6 +11,7 @@ const TYPES = {
   '.css': 'text/css',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.json': 'application/json',
 };
 // A 1x1 transparent PNG for the map tiles.
 const TILE = Buffer.from(
@@ -18,9 +19,9 @@ const TILE = Buffer.from(
   'base64',
 );
 
-async function serveFile(route, path) {
+async function serveFile(route, path, headers = {}) {
   const body = await readFile(path);
-  await route.fulfill({ body, contentType: TYPES[extname(path)] || 'application/octet-stream' });
+  await route.fulfill({ body, contentType: TYPES[extname(path)] || 'application/octet-stream', headers });
 }
 
 export const SESSION = { access_token: 'test-token', refresh_token: 'r', token_type: 'Bearer', userId: 42 };
@@ -192,12 +193,18 @@ export const test = base.extend({
           unexpected.push(`GitHub ${url.pathname}`);
         return route.fulfill({ json: [{ number: 30, state: 'open', head: { sha: m[1] } }] });
       }
-      // Leaflet comes from node_modules. It must be the version index.html loads, or the SRI hash fails.
+      // Leaflet and the country list's data come from node_modules. Each must be the version the page asks
+      // for, or its SRI hash fails.
       if (url.host === 'unpkg.com') {
-        const m = url.pathname.match(/^\/leaflet@([\d.]+)\/dist\/(.+)$/);
-        const { version } = JSON.parse(await readFile(join(ROOT, 'node_modules/leaflet/package.json'), 'utf8'));
-        expect(m?.[1], 'package.json devDependency leaflet must match the version in index.html').toBe(version);
-        return serveFile(route, join(ROOT, 'node_modules/leaflet/dist', m[2]));
+        const m = url.pathname.match(/^\/(leaflet|libphonenumber-js)@([\d.]+)\/(.+)$/);
+        if (!m || (m[1] === 'leaflet' ? !m[3].startsWith('dist/') : m[3] !== 'metadata.min.json')) {
+          unexpected.push(`unpkg ${url.pathname}`);
+          return route.abort();
+        }
+        const dir = join(ROOT, 'node_modules', m[1]);
+        const { version } = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
+        expect(m[2], `package.json devDependency ${m[1]} must match the version the page loads`).toBe(version);
+        return serveFile(route, join(dir, m[3]), { 'access-control-allow-origin': '*' });
       }
       if (url.host === 'tile.openstreetmap.org') {
         return route.fulfill({ body: TILE, contentType: 'image/png' });

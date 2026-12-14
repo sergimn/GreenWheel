@@ -16,6 +16,8 @@ export const MESSAGES = {
     'login.tabSms': 'Codi SMS',
     'login.tabPassword': 'Email i contrasenya',
     'login.country': 'País',
+    'login.countriesLoading': 'Carregant més països…',
+    'login.countriesFailed': 'No s’han pogut carregar més països',
     'login.phone': 'Telèfon',
     'login.sendCode': 'Envia codi',
     'login.code': 'Codi rebut',
