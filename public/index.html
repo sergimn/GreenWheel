@@ -54,9 +54,12 @@
         <div class="phone-row">
           <label class="country"
             ><span data-i18n="login.country">País</span>
-            <!-- app.js fills in every country (lib/countries.js) -->
+            <!-- The most common countries. On the login, app.js loads every other one after them (lib/countries.js) -->
             <select name="prefix" required>
-              <option value="34" selected>🇪🇸 Espanya (+34)</option>
+              <option value="34" data-iso="ES" selected>🇪🇸 Espanya (+34)</option>
+              <option value="376" data-iso="AD">🇦🇩 Andorra (+376)</option>
+              <option value="33" data-iso="FR">🇫🇷 França (+33)</option>
+              <option value="351" data-iso="PT">🇵🇹 Portugal (+351)</option>
             </select>
           </label>
           <label class="grow"
