@@ -47,8 +47,9 @@ export function nominatimSearchUrl(q, viewbox = METRO_BOX, bounded = false) {
   return `https://nominatim.openstreetmap.org/search?${params}`;
 }
 
-// layer=address: the nearest address point, street or square. Without it the nearest thing of any
-// kind answers, often a bench, a parking or a shop with no house number, hiding the door next to it.
+// layer=address: the nearest address point, street or square (a suburb or town when none is near).
+// Without it the nearest thing of any kind answers, often a bench, a parking or a shop with no
+// house number, hiding the door next to it.
 /** @param {number} lat @param {number} lng */
 export function nominatimReverseUrl(lat, lng) {
   const params = new URLSearchParams({
