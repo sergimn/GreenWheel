@@ -19,6 +19,30 @@ test('signed out: the login screen loads in Catalan', async ({ page }) => {
   await expect(page.locator('html')).toHaveAttribute('lang', 'ca');
 });
 
+test('login by SMS: every country is offered by its Catalan name, and the one chosen sets the prefix sent', async ({
+  page,
+}) => {
+  /** @type {any[]} */
+  const sent = [];
+  await page.route('**/api/oauth/deviceNumber**', (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, body: '' });
+  });
+  await page.goto('/');
+  const country = page.getByLabel('País');
+  await expect(country.locator('option')).toHaveCount(245);
+  await expect(country.locator('option:checked')).toHaveText('Espanya (+34)');
+  await country.selectOption({ label: 'Alemanya (+49)' });
+  await page.getByLabel('Telèfon').fill('600000000');
+  await page.getByRole('button', { name: 'Envia codi' }).click();
+  await expect(page.getByLabel('Codi rebut')).toBeVisible();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ prefix: '49', deviceNumber: '600000000' });
+  // Another language renames the list and keeps the country chosen
+  await page.locator('#lang-select').selectOption('en');
+  await expect(country.locator('option:checked')).toHaveText('Germany (+49)');
+});
+
 test('login by SMS: the code goes out as the password, and its field gives the browser no name to save it under', async ({
   page,
 }) => {

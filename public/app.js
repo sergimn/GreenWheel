@@ -16,6 +16,7 @@ import {
   suggestFor,
   tripKey,
 } from './lib/confirm.js';
+import { countryList } from './lib/countries.js';
 import {
   escapeHtml,
   exportableSession,
@@ -1838,10 +1839,26 @@ function setLocale(code) {
   document.documentElement.lang = code;
   $('#lang-select').value = code;
   translatePage(document);
+  renderCountries();
   renderVersion();
   if (state.services.length) renderServices();
   renderAlertsButton(); // translatePage reset its title
   if (state.session) renderGreeting();
+}
+
+// The SMS login's country list, named in the current language. The country chosen stays chosen.
+function renderCountries() {
+  const select = /** @type {HTMLSelectElement} */ ($('#login-sms select[name="prefix"]'));
+  const chosen = select.selectedOptions[0]?.dataset.iso;
+  const { frequent, others } = countryList(getLocale());
+  const option = (/** @type {import('./lib/countries.js').Country} */ c) => {
+    const o = new Option(c.label, c.prefix);
+    o.dataset.iso = c.iso;
+    return o;
+  };
+  select.replaceChildren(...frequent.map(option), document.createElement('hr'), ...others.map(option));
+  const again = [...select.options].find((o) => o.dataset.iso === chosen);
+  (again ?? select.options[0]).selected = true;
 }
 
 // The commit this copy comes from, linked on GitHub. 'dev' when it is not known.

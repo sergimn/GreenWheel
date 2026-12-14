@@ -122,16 +122,14 @@ body {
   flex-direction: column;
   gap: 10px;
 }
+/* The country on its own line: its name can be long */
 .phone-row {
   display: flex;
-  gap: 8px;
-  align-items: flex-end;
+  flex-direction: column;
+  gap: 10px;
 }
-.phone-row .country {
-  flex: 0 0 150px;
-}
-.phone-row .grow {
-  flex: 1;
+.phone-row select {
+  width: 100%;
 }
 select {
   font-size: 1rem;
