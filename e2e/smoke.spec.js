@@ -637,22 +637,49 @@ test('live booking: a cancel that answers after signing out changes nothing on s
 });
 
 // A stand-in for the browser's Notification API that records every permission request and alert.
-async function stubNotifications(page, permission = 'default') {
-  await page.addInitScript((initial) => {
-    window.__alerts = { requests: 0, shown: [] };
-    class FakeNotification {
-      static permission = initial;
-      static async requestPermission() {
-        window.__alerts.requests++;
-        FakeNotification.permission = 'granted';
-        return 'granted';
+// With android: true it behaves like Chrome on Android: `new Notification()` throws, and only a
+// service worker's registration.showNotification() shows anything.
+async function stubNotifications(page, permission = 'default', { android = false } = {}) {
+  await page.addInitScript(
+    ({ initial, android }) => {
+      window.__alerts = { requests: 0, shown: [], options: [], workers: [] };
+      class FakeNotification {
+        static permission = initial;
+        static async requestPermission() {
+          window.__alerts.requests++;
+          FakeNotification.permission = 'granted';
+          return 'granted';
+        }
+        constructor(title) {
+          if (android) throw new TypeError('Illegal constructor. Use ServiceWorkerRegistration.showNotification()');
+          window.__alerts.shown.push(title);
+        }
       }
-      constructor(title) {
-        window.__alerts.shown.push(title);
-      }
-    }
-    window.Notification = FakeNotification;
-  }, permission);
+      window.Notification = FakeNotification;
+      if (!android) return;
+      const registration = {
+        active: {},
+        async showNotification(title, options) {
+          window.__alerts.shown.push(title);
+          window.__alerts.options.push(options);
+        },
+      };
+      let registered = false;
+      Object.defineProperty(navigator, 'serviceWorker', {
+        value: {
+          async register(url) {
+            window.__alerts.workers.push(url);
+            registered = true;
+            return registration;
+          },
+          async getRegistration() {
+            return registered ? registration : undefined;
+          },
+        },
+      });
+    },
+    { initial: permission, android },
+  );
 }
 
 test('alerts: opt-in only, from the Avisos button, never asked on load', async ({ page }) => {
@@ -760,6 +787,38 @@ test('live booking: a finished trip shows its summary and keeps the trail', asyn
   await expect(page.locator('[name="origin"]')).toBeFocused();
   await expect(page.locator('#map .leaflet-overlay-pane path')).toHaveCount(0);
   await expect(page).toHaveTitle('Green Wheel · Taxi');
+});
+
+test('alerts on Android: the service worker is set up only from the Avisos button, and shows the alerts', async ({
+  page,
+}) => {
+  const id = 782;
+  let live = { id, estat: 1 };
+  await page.clock.install();
+  await stubNotifications(page, 'default', { android: true });
+  await signIn(page);
+  await page.addInitScript((active) => localStorage.setItem('gw-active-booking', JSON.stringify(active)), {
+    id: String(id),
+    userId: SESSION.userId,
+  });
+  await page.route(`**/api/booking/${id}`, (route) => route.fulfill({ json: live }));
+  await page.goto('/');
+  await expect(page).toHaveTitle('Cercant taxi · Green Wheel');
+  expect(await page.evaluate(() => window.__alerts.workers)).toEqual([]); // nothing before the press
+
+  await page.getByRole('button', { name: 'Avisos' }).click();
+  await expect(page.getByRole('button', { name: 'Avisos' })).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => window.__alerts.workers)).toEqual(['sw.js']);
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' });
+  });
+  live = { id, estat: 2, dataAssignacio: '2026-12-01T10:02:41Z' };
+  await page.clock.runFor(8000);
+  await expect(page).toHaveTitle('Taxi assignat · Green Wheel');
+  await expect.poll(() => page.evaluate(() => window.__alerts.shown)).toEqual(['Taxi assignat']);
+  const [options] = await page.evaluate(() => window.__alerts.options);
+  expect(options).toMatchObject({ tag: 'gw-trip', renotify: true });
 });
 
 test('live booking: with alerts off, a hidden tab gets no notification', async ({ page }) => {
