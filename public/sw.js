@@ -19,5 +19,6 @@ async function focusPage() {
   const pages = await sw.clients.matchAll({ type: 'window', includeUncontrolled: true });
   const open = pages.find((/** @type {any} */ c) => c.url.startsWith(sw.registration.scope));
   if (open) return open.focus();
-  return sw.clients.openWindow(sw.registration.scope);
+  // index.html by name: a PR preview (raw.githack) serves no page for the bare folder.
+  return sw.clients.openWindow(new URL('index.html', sw.registration.scope).href);
 }

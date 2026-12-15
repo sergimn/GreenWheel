@@ -1618,8 +1618,12 @@ function registerAlertsWorker() {
  */
 async function showNotification(title, options) {
   try {
-    const registration = await navigator.serviceWorker?.getRegistration();
-    if (registration?.active) return await registration.showNotification(title, options);
+    const workers = navigator.serviceWorker;
+    if (workers && (await workers.getRegistration())) {
+      // Just after the Avisos press the worker may still be installing: wait for it a little.
+      const registration = await Promise.race([workers.ready, new Promise((r) => setTimeout(r, 3000))]);
+      if (registration) return await registration.showNotification(title, options);
+    }
   } catch {
     // Falls back to the page's own notification below.
   }

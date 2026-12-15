@@ -657,19 +657,28 @@ async function stubNotifications(page, permission = 'default', { android = false
       }
       window.Notification = FakeNotification;
       if (!android) return;
+      // Registered at once, active only a moment later, like a worker that is still installing.
       const registration = {
-        active: {},
+        active: null,
         async showNotification(title, options) {
+          if (!registration.active) throw new TypeError('No active registration');
           window.__alerts.shown.push(title);
           window.__alerts.options.push(options);
         },
       };
       let registered = false;
+      let activate;
+      const ready = new Promise((resolve) => (activate = resolve));
       Object.defineProperty(navigator, 'serviceWorker', {
         value: {
+          ready,
           async register(url) {
             window.__alerts.workers.push(url);
             registered = true;
+            queueMicrotask(() => {
+              registration.active = {};
+              activate(registration);
+            });
             return registration;
           },
           async getRegistration() {
@@ -819,6 +828,26 @@ test('alerts on Android: the service worker is set up only from the Avisos butto
   await expect.poll(() => page.evaluate(() => window.__alerts.shown)).toEqual(['Taxi assignat']);
   const [options] = await page.evaluate(() => window.__alerts.options);
   expect(options).toMatchObject({ tag: 'gw-trip', renotify: true });
+});
+
+test('alerts on Android: turned on in an earlier visit, the worker is set up again without asking', async ({
+  page,
+}) => {
+  await stubNotifications(page, 'granted', { android: true });
+  await signIn(page);
+  await page.addInitScript(() => localStorage.setItem('gw-alerts', 'on'));
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Avisos' })).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => page.evaluate(() => window.__alerts.workers)).toEqual(['sw.js']);
+  expect(await page.evaluate(() => window.__alerts.requests)).toBe(0);
+});
+
+test('alerts on Android: never turned on, no worker is set up', async ({ page }) => {
+  await stubNotifications(page, 'granted', { android: true }); // allowed in the browser, Avisos never pressed
+  await signIn(page);
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Avisos' })).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => window.__alerts.workers)).toEqual([]);
 });
 
 test('live booking: with alerts off, a hidden tab gets no notification', async ({ page }) => {
