@@ -1573,6 +1573,7 @@ async function toggleAlerts() {
     }
   }
   writeItem(KEYS.alerts, permission === 'granted' ? 'on' : 'off');
+  if (permission === 'granted') registerAlertsWorker();
   renderAlertsButton();
   // Blocked in the browser: say so where it can be seen and heard, not only in the tooltip.
   showAlertsNote(permission === 'denied' ? t('alerts.blockedTitle') : '');
@@ -1599,10 +1600,37 @@ function sendAlert(kind) {
     navigator.vibrate?.(200);
     return;
   }
+  // One notification for the trip: each alert replaces the last, and still buzzes (renotify).
+  showNotification(t(`alert.${kind}`), { tag: 'gw-trip', renotify: true, icon: 'logo.svg', lang: getLocale() });
+}
+
+// Android browsers show notifications only from a service worker: `new Notification()` throws there.
+// The worker (sw.js) is registered only once the passenger has turned Avisos on, never before.
+function registerAlertsWorker() {
+  navigator.serviceWorker?.register('sw.js').catch(() => {});
+}
+
+/**
+ * Through the service worker when it is active, else the page's own notification (desktop browsers).
+ * If neither works, the page title still follows the trip.
+ * @param {string} title
+ * @param {NotificationOptions & { renotify?: boolean }} options
+ */
+async function showNotification(title, options) {
   try {
-    new Notification(t(`alert.${kind}`), { tag: 'gw-trip', icon: 'logo.svg', lang: getLocale() });
+    const workers = navigator.serviceWorker;
+    if (workers && (await workers.getRegistration())) {
+      // Just after the Avisos press the worker may still be installing: wait for it a little.
+      const registration = await Promise.race([workers.ready, new Promise((r) => setTimeout(r, 3000))]);
+      if (registration) return await registration.showNotification(title, options);
+    }
   } catch {
-    // Some mobile browsers only show notifications from a service worker. The page title still changes.
+    // Falls back to the page's own notification below.
+  }
+  try {
+    new Notification(title, options);
+  } catch {
+    // Not allowed outside a service worker here.
   }
 }
 
@@ -2025,6 +2053,8 @@ function init() {
   window.addEventListener('pageshow', (e) => e.persisted && pollIfVisible());
   window.addEventListener('online', pollIfVisible);
   $('#alerts-btn').addEventListener('click', toggleAlerts);
+  // Turned on in an earlier visit: the worker that shows the alerts on Android is set up again.
+  if (currentAlertsState() === 'on') registerAlertsWorker();
   $('#summary-close-btn').addEventListener('click', onSummaryClose);
   $('#summary-history-btn').addEventListener('click', openSummaryInHistory);
   // A permission changed in the browser settings shows on the button when the passenger comes back.
