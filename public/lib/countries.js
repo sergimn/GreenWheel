@@ -9,8 +9,8 @@ export const FREQUENT_COUNTRIES = { ES: '34', AD: '376', FR: '33', PT: '351' };
 
 // libphonenumber-js's data only (no code runs from it), pinned like Leaflet: this URL and hash, and the
 // devDependency the tests read. Update all three together.
-export const METADATA_URL = 'https://unpkg.com/libphonenumber-js@1.13.16/metadata.min.json';
-export const METADATA_INTEGRITY = 'sha384-MXm9IImlOB+JvdayQXVQyThN6X2BOJAHO2YyMRwWgrjD3fTtZiNZJkOTcDj9F+m6';
+export const METADATA_URL = 'https://unpkg.com/libphonenumber-js@1.13.17/metadata.min.json';
+export const METADATA_INTEGRITY = 'sha384-9dZj27AIGnOuc1LeP8vfV1c/d3TfYPJcUux7GqCoLanVSOV/xFlQGIkYZ41YVD+F';
 
 /**
  * Every country's calling code, from libphonenumber-js's metadata: its `country_calling_codes` lists the
