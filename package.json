@@ -34,7 +34,7 @@
     "globals": "17.15.0",
     "husky": "9.1.7",
     "leaflet": "1.9.4",
-    "libphonenumber-js": "1.13.16",
+    "libphonenumber-js": "1.13.17",
     "lint-staged": "17.6.3",
     "prettier": "3.10.1",
     "typescript": "7.0.2"
