@@ -4,6 +4,10 @@ An alternative web frontend for the Taxi Ecològic booking API. It is a static s
 
 ![Green Wheel booking screen: a trip from Sants to the Sagrada Família on the map, with three taxi services and their prices](docs/screenshot.jpg)
 
+## Install on a phone
+
+Open the deployed site and choose "Install app" or "Add to Home screen" in the browser's menu (on an iPhone, in Safari's Share menu). It still needs a connection.
+
 ## Setup
 
 ```bash
