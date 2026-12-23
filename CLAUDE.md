@@ -15,6 +15,7 @@ Static frontend for the Taxi Ecològic booking API: plain ES modules in `public/
 - `public/lib/poller.js`: polling on chained timeouts, with late replies dropped and backoff on errors
 - `public/lib/trip.js`: a live booking as the passenger sees it: phases (searching, approaching, at the door…), the stepper and the headline
 - `public/sw.js`: the service worker that shows trip alerts (Android browsers show notifications only through one). It caches nothing; it is registered only once Avisos is on, and a tap on an alert brings the tab back
+- `public/manifest.json` and `public/icons/`: what lets a phone install the page. Its paths are relative, because Pages serves the site from a subfolder. The PNGs are drawn from `logo.svg`: redraw them if it changes. The maskable one (Android crops it to its own shape) and the iPhone one have a full-bleed background, and the maskable drawing stays inside the central circle that is 80% of the width. There is no offline mode: installing needs no service worker
 - `public/lib/alerts.js`: which phase changes alert, the page title per phase, the Avisos button's state. Alerts are opt-in only: the permission prompt appears only when the Avisos button is pressed, never on load or at Reserva
 - `public/lib/history.js`: a past trip's detail: which lines its map draws (GPS trail, planned route) and the legend naming them; with neither, no map or legend is shown
 - `public/lib/summary.js`: the summary shown when a trip finishes
